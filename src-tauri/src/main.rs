@@ -286,6 +286,47 @@ fn recon_remove(state: State<AppState>, grp: u8, index: usize) -> Result<ReconVi
     lock(&state)?.recon_remove(grp, index)
 }
 
+// ---------- تصدير Excel ----------
+
+// بنختار مكان الحفظ الأول (بدون ما نمسك البيانات)، وبعدين نصدّر
+fn ask_save(name: &str) -> Option<std::path::PathBuf> {
+    rfd::FileDialog::new()
+        .set_title("تصدير إلى Excel")
+        .set_file_name(name)
+        .add_filter("Excel", &["xlsx"])
+        .save_file()
+}
+
+#[tauri::command]
+fn export_stock_xlsx(state: State<AppState>, from: String, to: String) -> Result<String, String> {
+    let name = sahl_core::xlsx::stock_file_name(&from, &to)?;
+    let Some(path) = ask_save(&name) else {
+        return Ok(String::new()); // المستخدم ألغى
+    };
+    let s = lock(&state)?;
+    sahl_core::xlsx::export_stock(&s.db, &from, &to, &path)?;
+    Ok(format!("تم حفظ الملف: {}", path.display()))
+}
+
+#[tauri::command]
+fn export_statement_xlsx(
+    state: State<AppState>,
+    tid: u32,
+    from: String,
+    to: String,
+) -> Result<String, String> {
+    let name = {
+        let s = lock(&state)?;
+        sahl_core::xlsx::statement_file_name(&s.db, tid, &from, &to)?
+    };
+    let Some(path) = ask_save(&name) else {
+        return Ok(String::new());
+    };
+    let s = lock(&state)?;
+    sahl_core::xlsx::export_statement(&s.db, tid, &from, &to, &path)?;
+    Ok(format!("تم حفظ الملف: {}", path.display()))
+}
+
 fn main() {
     let store = match Store::open() {
         Ok(s) => s,
@@ -310,7 +351,8 @@ fn main() {
             inv_undo, inv_save, inv_delete, inv_go, inv_switch_kind,
             statement, tx_options, tx_detail, tx_defaults, tx_save_add, tx_save_transfer, tx_delete,
             stock_view, recon_view, recon_toggle, recon_set_name, recon_set_amount,
-            recon_set_field, recon_add, recon_remove
+            recon_set_field, recon_add, recon_remove,
+            export_stock_xlsx, export_statement_xlsx
         ])
         .run(tauri::generate_context!());
 

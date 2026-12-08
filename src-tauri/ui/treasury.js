@@ -105,6 +105,18 @@ function renderStatement(dto) {
 }
 
 el('st-show').addEventListener('click', loadStatement);
+el('st-export').addEventListener('click', async () => {
+  try {
+    const msg = await invoke('export_statement_xlsx', {
+      tid: Number(el('st-treasury').value || 0),
+      from: el('st-from').value.trim(),
+      to: el('st-to').value.trim(),
+    });
+    setStatus(msg || '');
+  } catch (e) {
+    showError(e);
+  }
+});
 el('st-treasury').addEventListener('change', loadStatement);
 ['st-from', 'st-to'].forEach((id) => el(id).addEventListener('change', loadStatement));
 

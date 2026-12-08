@@ -51,4 +51,15 @@ function renderStock(dto) {
 }
 
 el('sk-show').addEventListener('click', loadStock);
+el('sk-export').addEventListener('click', async () => {
+  try {
+    const msg = await invoke('export_stock_xlsx', {
+      from: el('sk-from').value.trim(),
+      to: el('sk-to').value.trim(),
+    });
+    setStatus(msg || '');
+  } catch (e) {
+    showError(e);
+  }
+});
 ['sk-from', 'sk-to'].forEach((id) => el(id).addEventListener('change', loadStock));

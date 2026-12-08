@@ -8,6 +8,7 @@ pub mod recon;
 pub mod settings;
 pub mod store;
 pub mod stock;
+pub mod xlsx;
 pub mod text;
 pub mod treasury;
 
