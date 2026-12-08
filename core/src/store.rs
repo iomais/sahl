@@ -105,6 +105,46 @@ impl Store {
         Ok(Store { db, settings, sess, conn })
     }
 
+
+    // نسخة من قاعدة البيانات في ملف تاني (VACUUM INTO = ملف نضيف ومضغوط)
+    pub fn db_export(&self, path: &std::path::Path) -> Result<(), String> {
+        // ممنوع التصدير فوق قاعدة البيانات الشغّالة نفسها
+        if let (Ok(a), Ok(b)) = (fs::canonicalize(path), fs::canonicalize(db_path())) {
+            if a == b {
+                return Err("اختر ملفًا غير قاعدة البيانات الحالية".into());
+            }
+        }
+        self.persist()?;
+        if path.exists() {
+            fs::remove_file(path).map_err(|e| format!("تعذّر استبدال الملف: {}", e))?;
+        }
+        let p = path.to_string_lossy().replace('\'', "''");
+        self.conn
+            .execute(&format!("VACUUM INTO '{}'", p), [])
+            .map_err(|e| format!("تعذّر تصدير القاعدة: {}", e))?;
+        Ok(())
+    }
+
+    // استبدال كل البيانات ببيانات ملف تاني
+    pub fn db_import(&mut self, path: &std::path::Path) -> Result<(), String> {
+        let src = rusqlite::Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .map_err(|e| format!("تعذّر فتح الملف: {}", e))?;
+        if !db_has_data(&src).unwrap_or(false) {
+            return Err("الملف ليس قاعدة بيانات المحاسبة (أو فاضي)".into());
+        }
+        let mut db = load_db(&src).map_err(|e| format!("تعذّر قراءة الملف: {}", e))?;
+        db.migrate();
+        self.db = db;
+        // جلسة الفواتير من الأول: مسودة شراء ومسودة بيع وظبط الافتراضيات
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        self.sess = InvSession::open(&mut self.db, &today);
+        self.persist()?;
+        Ok(())
+    }
+
     pub fn persist(&self) -> Result<(), String> {
         save_db(&self.conn, &self.db)
             .map_err(|e| format!("تعذّر حفظ البيانات: {} — آخر تعديل لسه مش محفوظ على القرص", e))

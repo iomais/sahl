@@ -510,4 +510,34 @@ el('backdrop').addEventListener('click', (e) => {
   if (e.target === el('backdrop')) closeDialog();
 });
 
+// ====================== نسخة احتياطية / استعادة ======================
+
+async function reloadAll() {
+  await refresh();
+  const active = document.querySelector('.tab.active');
+  if (active && active.dataset.tab !== undefined) await showTab(Number(active.dataset.tab));
+}
+
+el('db-export').addEventListener('click', async () => {
+  try {
+    const msg = await invoke('db_export');
+    setStatus(msg || '');
+  } catch (e) {
+    showError(e);
+  }
+});
+
+el('db-import').addEventListener('click', async () => {
+  try {
+    const msg = await invoke('db_import');
+    if (msg) {
+      await reloadAll();
+      setStatus(msg);
+    }
+  } catch (e) {
+    showError(e);
+  }
+});
+
+
 refresh();

@@ -438,3 +438,14 @@ body {
 .recon-line { display: flex; justify-content: space-between; padding: 6px 10px; border-radius: 8px; background: var(--surface-alt); font-size: 14px; }
 .recon-line b { direction: ltr; }
 .recon-line.strong { background: var(--bg); font-weight: 700; }
+
+/* أدوات في الشريط العلوي: نسخة احتياطية / استعادة */
+.hdr-tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.hdr-tools .btn-ghost {
+  padding: 6px 12px;
+  font-size: 12.5px;
+}

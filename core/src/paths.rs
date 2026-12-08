@@ -28,3 +28,8 @@ pub fn legacy_json_path() -> PathBuf {
 pub fn settings_path() -> PathBuf {
     app_dir().join(SETTINGS_FILE)
 }
+
+// الاسم المقترح لملف نسخة قاعدة البيانات
+pub fn db_backup_name() -> String {
+    format!("قاعدة بيانات المحاسبة {}.db", chrono::Local::now().format("%Y-%m-%d"))
+}

@@ -327,6 +327,46 @@ fn export_statement_xlsx(
     Ok(format!("تم حفظ الملف: {}", path.display()))
 }
 
+// ---------- نسخة احتياطية من قاعدة البيانات ----------
+
+#[tauri::command]
+fn db_export(state: State<AppState>) -> Result<String, String> {
+    let Some(path) = rfd::FileDialog::new()
+        .set_title("تصدير قاعدة البيانات")
+        .set_file_name(sahl_core::paths::db_backup_name())
+        .add_filter("SQLite", &["db", "sqlite", "sqlite3"])
+        .save_file()
+    else {
+        return Ok(String::new()); // المستخدم ألغى
+    };
+    let s = lock(&state)?;
+    s.db_export(&path)?;
+    Ok(format!("تم تصدير قاعدة البيانات إلى: {}", path.display()))
+}
+
+#[tauri::command]
+fn db_import(state: State<AppState>) -> Result<String, String> {
+    let Some(path) = rfd::FileDialog::new()
+        .set_title("استيراد قاعدة بيانات")
+        .add_filter("SQLite", &["db", "sqlite", "sqlite3"])
+        .open_file()
+    else {
+        return Ok(String::new());
+    };
+    let sure = rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Warning)
+        .set_title("استيراد قاعدة بيانات")
+        .set_description("سيتم استبدال كل البيانات الحالية ببيانات الملف المختار. هل تريد المتابعة؟")
+        .set_buttons(rfd::MessageButtons::YesNo)
+        .show();
+    if sure != rfd::MessageDialogResult::Yes {
+        return Ok(String::new());
+    }
+    let mut s = lock(&state)?;
+    s.db_import(&path)?;
+    Ok(format!("تم استيراد قاعدة البيانات من: {}", path.display()))
+}
+
 fn main() {
     let store = match Store::open() {
         Ok(s) => s,
@@ -352,7 +392,7 @@ fn main() {
             statement, tx_options, tx_detail, tx_defaults, tx_save_add, tx_save_transfer, tx_delete,
             stock_view, recon_view, recon_toggle, recon_set_name, recon_set_amount,
             recon_set_field, recon_add, recon_remove,
-            export_stock_xlsx, export_statement_xlsx
+            export_stock_xlsx, export_statement_xlsx, db_export, db_import
         ])
         .run(tauri::generate_context!());
 
