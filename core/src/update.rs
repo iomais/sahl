@@ -460,7 +460,6 @@ pub fn apply_package(
     let dir = app_dir.join("update_backup").join(&stamp);
     let mut backed: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut created: Vec<PathBuf> = Vec::new();
-    let mut renamed: Vec<(PathBuf, PathBuf)> = Vec::new();
 
     for (_, rel) in files {
         let dest = app_dir.join(rel);
@@ -614,6 +613,43 @@ mod tests {
         backup.rollback().unwrap();
         assert_eq!(fs::read_to_string(app.join("app.exe")).unwrap(), "old exe");
         assert!(!backup.renamed[0].1.exists());
+    }
+
+
+    // من الأول للآخر: بنعمل حزمة zip فيها manifest وملفين، ونشوف إن اللي اتغير بس
+    // هو اللي بيتحسب، والمحتوى اللي اتقرا صح
+    #[test]
+    fn read_package_from_real_zip() {
+        use std::io::Write;
+        let root = tmp("zip");
+        let zip_path = root.join("update.zip");
+        {
+            let f = fs::File::create(&zip_path).unwrap();
+            let mut z = zip::ZipWriter::new(f);
+            let opts: zip::write::FileOptions<'_, ()> =
+                zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            z.start_file("manifest.json", opts).unwrap();
+            z.write_all(br#"{"version":"1.2.0","files":["app.exe","ui/index.html"]}"#).unwrap();
+            z.start_file("app.exe", opts).unwrap();
+            z.write_all(b"new exe").unwrap();
+            z.start_file("ui/index.html", opts).unwrap();
+            z.write_all(b"same").unwrap();
+            z.finish().unwrap();
+        }
+
+        let staging = root.join("staging");
+        let pkg = read_package(&zip_path, &staging).unwrap();
+        assert_eq!(pkg.version, "1.2.0");
+        assert_eq!(pkg.files.len(), 2);
+
+        let app = root.join("app");
+        fs::create_dir_all(app.join("ui")).unwrap();
+        fs::write(app.join("app.exe"), "old exe").unwrap();
+        fs::write(app.join("ui/index.html"), "same").unwrap();
+
+        let plan = plan_package(&app, &pkg).unwrap();
+        assert_eq!(plan.len(), 1);
+        assert_eq!(plan[0].1, "app.exe");
     }
 
     // مسار بيحاول يخرج بره مجلد البرنامج بيترفض
