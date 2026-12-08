@@ -53,7 +53,9 @@ body {
   border-radius: 9px;
   cursor: pointer;
 }
-.tab:hover:not(:disabled) { background: var(--surface-alt); }
+.tab:hover:not(:disabled):not(.active) { background: var(--green-soft); color: var(--green-dark); }
+.tab.active:hover { background: var(--green-dark); color: #fff; }
+.tab:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 .tab.active { background: var(--green); color: #fff; font-weight: 700; }
 .tab:disabled { color: #b6b1a4; cursor: default; }
 
@@ -461,4 +463,21 @@ body {
 .dialog-actions button:disabled {
   opacity: .45;
   cursor: not-allowed;
+}
+
+/* ====================== الكليك اليمين وتحديد النص ====================== */
+/* ممنوع تحديد النص في أي مكان، مسموح بس جوه الحقول اللي بتتقبل كتابة */
+body,
+body * {
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  user-select: none;
+}
+
+input,
+textarea,
+[contenteditable="true"] {
+  -webkit-user-select: text;
+  -moz-user-select: text;
+  user-select: text;
 }

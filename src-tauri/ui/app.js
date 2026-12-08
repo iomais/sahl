@@ -542,4 +542,31 @@ el('db-import').addEventListener('click', async () => {
 
 el('settings').addEventListener('click', () => openSettings());
 
+// ====================== الكليك اليمين وتحديد النص ======================
+// الكليك اليمين بيظهر بس جوه الحقول اللي بتتقبل كتابة (زي خانة النص).
+// أي حتة تانية في البرنامج: مفيش قائمة، ومفيش تحديد نص.
+
+const TEXT_INPUT_TYPES = [
+  'text', 'number', 'search', 'tel', 'url', 'email',
+  'password', 'date', 'time', 'datetime-local', 'month', 'week',
+];
+
+function isEditableTarget(target) {
+  if (!target || target.nodeType !== 1) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName;
+  if (tag === 'TEXTAREA') return true;
+  if (tag === 'INPUT') {
+    const type = (target.getAttribute('type') || 'text').toLowerCase();
+    return TEXT_INPUT_TYPES.indexOf(type) >= 0;
+  }
+  return false;
+}
+
+document.addEventListener('contextmenu', (e) => {
+  if (isEditableTarget(e.target)) return; // الحقل: نسيب القائمة تظهر
+  e.preventDefault();
+});
+
+
 refresh();
