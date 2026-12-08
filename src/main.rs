@@ -11,25 +11,15 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::{cell::RefCell, collections::{HashMap, HashSet}, fs, rc::Rc};
 
+// المنطق والبيانات بقت في كريت مستقلة (sahl_core) — نفس الكود اللي كان هنا، عشان واجهة سطح المكتب الجديدة تستخدمه
+use sahl_core::prelude::*;
+
 slint::include_modules!();
 
-// قاعدة البيانات الأساسية (SQLite). ملف JSON القديم بيتقري مرة واحدة ويتنقل لها.
-const DB_FILE: &str = "accounting.db";
-const DATA_FILE: &str = "accounting_data.json";
-const SETTINGS_FILE: &str = "accounting_settings.json";
-// تأثير فاتورة الشراء على رصيد الخزينة في الكشف:
-// -1.0 = الشراء ينقص رصيد الخزينة (الرصيد = السابق + وارد - منصرف)، وده المناسب بعد إضافة الإضافات والتحويلات
-//  1.0 = الشراء يزيد الرصيد (الوضع القديم)
-const PURCHASE_SIGN: f64 = -1.0;
-// أسماء الخزينة اللي بتتحسب "البنك"
-const BANK_NAMES: [&str; 2] = ["خزينة البنك", "البنك"];
-// أصناف خدمية (بدون كمية) بتتعلّم تلقائيًا وبتتستبعد من تقرير المخزن
-const SERVICE_NAMES: [&str; 2] = ["خدمات", "خدمة"];
-const DEFAULT_TREASURY: &str = "درج النقدية";
-// معرّف خاص في كشف الخزينة معناه "الكل" (كل الخزائن)
-const ALL_TR: u32 = 0;
-// معرّف خاص في كشف الخزينة معناه "أخرى" (طرف الشخص في تحويلات خزينة↔شخص، وتحويلات الأشخاص لو مفيش "درج نقدية")
-const OTHER_TR: u32 = u32::MAX;
+
+
+
+
 const MONTHS: [&str; 12] = [
     "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
     "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر",
@@ -37,546 +27,35 @@ const MONTHS: [&str; 12] = [
 
 // ====================== البيانات ======================
 
-#[derive(Clone, Serialize, Deserialize)]
-struct Named {
-    id: u32, // معرّف داخلي ثابت (لا يتغير مع السحب). الرقم المعروض = الترتيب في القائمة
-    name: String,
-    #[serde(default)]
-    service: bool, // للأصناف فقط: صنف خدمي (بدون كمية) يُستبعد من تقرير المخزن
-    #[serde(default)]
-    last_price: Option<f64>, // آخر سعر شراء (لكل الأصناف ما عدا الخدمية) لملء السعر تلقائي في فاتورة الشراء
-    #[serde(default)]
-    subs: Vec<Named>, // للحسابات فقط: الحسابات الفرعية (معرّفها فريد داخل الحساب الأساسي)
-}
 
-#[derive(Clone, Serialize, Deserialize)]
-struct Line {
-    item: u32, // المعرّف الثابت للصنف
-    qty: f64,
-    price: f64,
-}
 
-#[derive(Clone, Serialize, Deserialize)]
-struct Invoice {
-    #[serde(default)]
-    kind: u8, // 0 فاتورة شراء، 1 فاتورة بيع
-    no: u32,
-    date: String,
-    account: Option<u32>,  // المعرّف الثابت للحساب
-    #[serde(default)]
-    sub: Option<u32>,      // المعرّف الثابت للحساب الفرعي (داخل الحساب الأساسي)
-    treasury: Option<u32>, // المعرّف الثابت للخزينة
-    notes: String,
-    lines: Vec<Line>,
-    saved: bool,
-}
 
-// إضافة للبنك (from = None) أو تحويل بين خزينتين
-#[derive(Clone, Serialize, Deserialize)]
-struct TreasuryTx {
-    no: u32,
-    date: String,
-    from: Option<u32>,
-    to: u32,
-    amount: f64,
-    notes: String,
-}
 
-// شخص (مورد / عميل / موظف) — ممكن تجتمع أكتر من صفة
-#[derive(Clone, Serialize, Deserialize)]
-struct Person {
-    id: u32,
-    name: String,
-    #[serde(default)]
-    employee: bool,
-    #[serde(default)]
-    supplier: bool,
-    #[serde(default)]
-    customer: bool,
-}
 
-// تحويل يكون أحد طرفيه (أو كلاهما) حسابًا فرعيًا: حساب فرعي ← حساب فرعي، خزينة ← حساب فرعي، حساب فرعي ← خزينة
-// الحساب الفرعي = حساب رئيسي + حساب فرعي. لو from_tr / to_tr موجود فالطرف خزينة (وحقول الحساب = 0)
-#[derive(Clone, Serialize, Deserialize)]
-struct PersonTx {
-    no: u32,
-    date: String,
-    from_acc: u32,
-    from_sub: u32,
-    to_acc: u32,
-    to_sub: u32,
-    #[serde(default)]
-    from_tr: Option<u32>,
-    #[serde(default)]
-    to_tr: Option<u32>,
-    amount: f64,
-    notes: String,
-}
 
-// طرف التحويل في نافذة التحويل: خزينة، أو حساب فرعي (حساب رئيسي + حساب فرعي)
-#[derive(Clone, Copy, PartialEq)]
-enum Ep {
-    Tr(u32),
-    Per(u32, u32),
-}
 
-// عنصر في القائمة الرئيسية لنافذة اختيار طرف التحويل: خزينة، أو حساب رئيسي له حسابات فرعية (موضعه في القائمة)
-#[derive(Clone, Copy)]
-enum TreeEntry {
-    Tr(usize),
-    Acc(usize),
-}
 
-impl PersonTx {
-    fn from_ep(&self) -> Ep {
-        match self.from_tr {
-            Some(t) => Ep::Tr(t),
-            None => Ep::Per(self.from_acc, self.from_sub),
-        }
-    }
-    fn to_ep(&self) -> Ep {
-        match self.to_tr {
-            Some(t) => Ep::Tr(t),
-            None => Ep::Per(self.to_acc, self.to_sub),
-        }
-    }
-}
 
-// بند في المطابقة (بنك فعلي أو بند إضافي): اسم + مبلغ (ممكن يكون بالسالب)
-#[derive(Clone, Default, Serialize, Deserialize)]
-struct ReconItem {
-    name: String,
-    amount: f64,
-}
 
-// المطابقة: اللي معاك فعليًا + المستحقات = اللي البرنامج بيقول إنه موجود، والصافي لازم يكون صفر
-#[derive(Clone, Default, Serialize, Deserialize)]
-struct Recon {
-    #[serde(default)]
-    extras: Vec<ReconItem>, // بنود إضافية داخل المستحقات (مصاريف، توفير...)
-    #[serde(default)]
-    banks: Vec<ReconItem>, // البنوك الفعلية (تفصيل)
-    #[serde(default)]
-    cash: f64, // النقدية في اليد
-    #[serde(default)]
-    prog_bank: f64, // بنك البرنامج
-    #[serde(default)]
-    prog_cash: f64, // نقدية البرنامج
-    #[serde(default)]
-    off: Vec<(u32, u32)>, // حسابات فرعية (حساب، فرعي) مستبعدة من المطابقة. الأصل: كلها داخلة
-}
 
-#[derive(Default, Serialize, Deserialize)]
-struct Db {
-    #[serde(default)]
-    version: u32,
-    #[serde(default)]
-    persons: Vec<Person>,
-    #[serde(default)]
-    person_tx: Vec<PersonTx>,
-    #[serde(default)]
-    transactions: Vec<TreasuryTx>,
-    #[serde(default)]
-    main_account: Option<u32>, // الحساب الرئيس: الافتراضي في الفواتير
-    #[serde(default)]
-    recon: Recon,
-    // عدادات تصاعدية لا يعاد استخدامها بعد حذف آخر عنصر، حتى لا تتصادم مع سجلات التراجع.
-    #[serde(default)]
-    next_item_id: u32,
-    #[serde(default)]
-    next_account_id: u32,
-    #[serde(default)]
-    next_treasury_id: u32,
-    items: Vec<Named>,
-    accounts: Vec<Named>,
-    treasuries: Vec<Named>,
-    invoices: Vec<Invoice>,
-}
 
 // ====================== SQLite ======================
 
-fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(
-        "PRAGMA journal_mode = WAL;
-         PRAGMA synchronous = NORMAL;
-         CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
-         CREATE TABLE IF NOT EXISTS items (
-             pos INTEGER NOT NULL, id INTEGER PRIMARY KEY, name TEXT NOT NULL,
-             service INTEGER NOT NULL DEFAULT 0, last_price REAL);
-         CREATE TABLE IF NOT EXISTS accounts (
-             pos INTEGER NOT NULL, id INTEGER PRIMARY KEY, name TEXT NOT NULL);
-         CREATE TABLE IF NOT EXISTS sub_accounts (
-             account_id INTEGER NOT NULL, pos INTEGER NOT NULL, id INTEGER NOT NULL, name TEXT NOT NULL,
-             PRIMARY KEY (account_id, id));
-         CREATE TABLE IF NOT EXISTS treasuries (
-             pos INTEGER NOT NULL, id INTEGER PRIMARY KEY, name TEXT NOT NULL);
-         CREATE TABLE IF NOT EXISTS invoices (
-             pos INTEGER PRIMARY KEY, kind INTEGER NOT NULL, no INTEGER NOT NULL, date TEXT NOT NULL,
-             account INTEGER, sub INTEGER, treasury INTEGER, notes TEXT NOT NULL DEFAULT '',
-             saved INTEGER NOT NULL DEFAULT 0);
-         CREATE TABLE IF NOT EXISTS invoice_lines (
-             inv_pos INTEGER NOT NULL, pos INTEGER NOT NULL, item INTEGER NOT NULL,
-             qty REAL NOT NULL, price REAL NOT NULL, PRIMARY KEY (inv_pos, pos));
-         CREATE TABLE IF NOT EXISTS treasury_tx (
-             no INTEGER PRIMARY KEY, date TEXT NOT NULL, from_id INTEGER, to_id INTEGER NOT NULL,
-             amount REAL NOT NULL, notes TEXT NOT NULL DEFAULT '');
-         CREATE TABLE IF NOT EXISTS persons (
-             pos INTEGER NOT NULL, id INTEGER PRIMARY KEY, name TEXT NOT NULL,
-             employee INTEGER NOT NULL DEFAULT 0, supplier INTEGER NOT NULL DEFAULT 0, customer INTEGER NOT NULL DEFAULT 0);
-         CREATE TABLE IF NOT EXISTS person_tx (
-             no INTEGER PRIMARY KEY, date TEXT NOT NULL, from_acc INTEGER NOT NULL, from_sub INTEGER NOT NULL,
-             to_acc INTEGER NOT NULL, to_sub INTEGER NOT NULL, amount REAL NOT NULL, notes TEXT NOT NULL DEFAULT '',
-             from_tr INTEGER, to_tr INTEGER);",
-    )?;
-    // قواعد قديمة: أضف طرف الخزينة لتحويلات الأشخاص
-    let _ = conn.execute("ALTER TABLE person_tx ADD COLUMN from_tr INTEGER", []);
-    let _ = conn.execute("ALTER TABLE person_tx ADD COLUMN to_tr INTEGER", []);
-    Ok(())
-}
 
-fn open_db(path: &str) -> rusqlite::Result<Connection> {
-    let conn = Connection::open(path)?;
-    init_schema(&conn)?;
-    Ok(conn)
-}
 
-// فيه بيانات محفوظة؟ (بنكتب version في meta مع كل حفظ)
-fn db_has_data(conn: &Connection) -> rusqlite::Result<bool> {
-    let n: i64 = conn.query_row("SELECT COUNT(*) FROM meta", [], |r| r.get(0))?;
-    Ok(n > 0)
-}
 
-// بيكتب كل البيانات في معاملة واحدة (يا كلها يا ولا حاجة)
-fn save_db(conn: &Connection, db: &Db) -> rusqlite::Result<()> {
-    let tx = conn.unchecked_transaction()?;
-    for t in [
-        "meta", "items", "accounts", "sub_accounts", "treasuries", "invoices", "invoice_lines", "treasury_tx",
-        "persons", "person_tx",
-    ] {
-        tx.execute(&format!("DELETE FROM {}", t), [])?;
-    }
-    tx.execute("INSERT INTO meta (key, value) VALUES ('version', ?1)", params![db.version.to_string()])?;
-    if let Some(m) = db.main_account {
-        tx.execute("INSERT INTO meta (key, value) VALUES ('main_account', ?1)", params![m.to_string()])?;
-    }
-    if let Ok(j) = serde_json::to_string(&db.recon) {
-        tx.execute("INSERT INTO meta (key, value) VALUES ('recon', ?1)", params![j])?;
-    }
-    tx.execute("INSERT INTO meta (key, value) VALUES ('next_item_id', ?1)", params![db.next_item_id.to_string()])?;
-    tx.execute("INSERT INTO meta (key, value) VALUES ('next_account_id', ?1)", params![db.next_account_id.to_string()])?;
-    tx.execute("INSERT INTO meta (key, value) VALUES ('next_treasury_id', ?1)", params![db.next_treasury_id.to_string()])?;
-    {
-        let mut st = tx.prepare("INSERT INTO items (pos, id, name, service, last_price) VALUES (?1, ?2, ?3, ?4, ?5)")?;
-        for (p, n) in db.items.iter().enumerate() {
-            st.execute(params![p as i64, n.id, n.name, n.service, n.last_price])?;
-        }
-        let mut sa = tx.prepare("INSERT INTO accounts (pos, id, name) VALUES (?1, ?2, ?3)")?;
-        let mut ss = tx.prepare("INSERT INTO sub_accounts (account_id, pos, id, name) VALUES (?1, ?2, ?3, ?4)")?;
-        for (p, a) in db.accounts.iter().enumerate() {
-            sa.execute(params![p as i64, a.id, a.name])?;
-            for (q, s) in a.subs.iter().enumerate() {
-                ss.execute(params![a.id, q as i64, s.id, s.name])?;
-            }
-        }
-        let mut stt = tx.prepare("INSERT INTO treasuries (pos, id, name) VALUES (?1, ?2, ?3)")?;
-        for (p, n) in db.treasuries.iter().enumerate() {
-            stt.execute(params![p as i64, n.id, n.name])?;
-        }
-        let mut si = tx.prepare(
-            "INSERT INTO invoices (pos, kind, no, date, account, sub, treasury, notes, saved)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        )?;
-        let mut sl = tx.prepare("INSERT INTO invoice_lines (inv_pos, pos, item, qty, price) VALUES (?1, ?2, ?3, ?4, ?5)")?;
-        for (p, i) in db.invoices.iter().enumerate() {
-            si.execute(params![p as i64, i.kind, i.no, i.date, i.account, i.sub, i.treasury, i.notes, i.saved])?;
-            for (q, l) in i.lines.iter().enumerate() {
-                sl.execute(params![p as i64, q as i64, l.item, l.qty, l.price])?;
-            }
-        }
-        let mut sx = tx.prepare(
-            "INSERT INTO treasury_tx (no, date, from_id, to_id, amount, notes) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        )?;
-        for t in &db.transactions {
-            sx.execute(params![t.no, t.date, t.from, t.to, t.amount, t.notes])?;
-        }
-        let mut sp = tx.prepare(
-            "INSERT INTO persons (pos, id, name, employee, supplier, customer) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        )?;
-        for (p, x) in db.persons.iter().enumerate() {
-            sp.execute(params![p as i64, x.id, x.name, x.employee, x.supplier, x.customer])?;
-        }
-        let mut spt = tx.prepare(
-            "INSERT INTO person_tx (no, date, from_acc, from_sub, to_acc, to_sub, amount, notes, from_tr, to_tr)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        )?;
-        for t in &db.person_tx {
-            spt.execute(params![t.no, t.date, t.from_acc, t.from_sub, t.to_acc, t.to_sub, t.amount, t.notes, t.from_tr, t.to_tr])?;
-        }
-    }
-    tx.commit()
-}
 
-fn row_named(r: &rusqlite::Row<'_>) -> rusqlite::Result<Named> {
-    Ok(Named { id: r.get(0)?, name: r.get(1)?, service: false, last_price: None, subs: vec![] })
-}
 
-fn load_db(conn: &Connection) -> rusqlite::Result<Db> {
-    let mut db = Db::default();
-    let meta = |k: &str| -> Option<String> {
-        conn.query_row("SELECT value FROM meta WHERE key = ?1", params![k], |r| r.get::<_, String>(0))
-            .ok()
-    };
-    db.version = meta("version").and_then(|v| v.parse().ok()).unwrap_or(0);
-    db.main_account = meta("main_account").and_then(|v| v.parse().ok());
-    db.recon = meta("recon").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
-    db.next_item_id = meta("next_item_id").and_then(|v| v.parse().ok()).unwrap_or(0);
-    db.next_account_id = meta("next_account_id").and_then(|v| v.parse().ok()).unwrap_or(0);
-    db.next_treasury_id = meta("next_treasury_id").and_then(|v| v.parse().ok()).unwrap_or(0);
-
-    db.items = conn
-        .prepare("SELECT id, name, service, last_price FROM items ORDER BY pos")?
-        .query_map([], |r| {
-            Ok(Named {
-                id: r.get(0)?,
-                name: r.get(1)?,
-                service: r.get(2)?,
-                last_price: r.get(3)?,
-                subs: vec![],
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let mut accs = conn
-        .prepare("SELECT id, name FROM accounts ORDER BY pos")?
-        .query_map([], row_named)?
-        .collect::<Result<Vec<_>, _>>()?;
-    {
-        let mut ss = conn.prepare("SELECT id, name FROM sub_accounts WHERE account_id = ?1 ORDER BY pos")?;
-        for a in &mut accs {
-            a.subs = ss.query_map(params![a.id], row_named)?.collect::<Result<Vec<_>, _>>()?;
-        }
-    }
-    db.accounts = accs;
-
-    db.treasuries = conn
-        .prepare("SELECT id, name FROM treasuries ORDER BY pos")?
-        .query_map([], row_named)?
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let heads = conn
-        .prepare("SELECT pos, kind, no, date, account, sub, treasury, notes, saved FROM invoices ORDER BY pos")?
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                Invoice {
-                    kind: r.get(1)?,
-                    no: r.get(2)?,
-                    date: r.get(3)?,
-                    account: r.get(4)?,
-                    sub: r.get(5)?,
-                    treasury: r.get(6)?,
-                    notes: r.get(7)?,
-                    lines: vec![],
-                    saved: r.get(8)?,
-                },
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    {
-        let mut sl = conn.prepare("SELECT item, qty, price FROM invoice_lines WHERE inv_pos = ?1 ORDER BY pos")?;
-        for (pos, mut inv) in heads {
-            inv.lines = sl
-                .query_map(params![pos], |r| Ok(Line { item: r.get(0)?, qty: r.get(1)?, price: r.get(2)? }))?
-                .collect::<Result<Vec<_>, _>>()?;
-            db.invoices.push(inv);
-        }
-    }
-
-    db.transactions = conn
-        .prepare("SELECT no, date, from_id, to_id, amount, notes FROM treasury_tx ORDER BY no")?
-        .query_map([], |r| {
-            Ok(TreasuryTx {
-                no: r.get(0)?,
-                date: r.get(1)?,
-                from: r.get(2)?,
-                to: r.get(3)?,
-                amount: r.get(4)?,
-                notes: r.get(5)?,
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    db.persons = conn
-        .prepare("SELECT id, name, employee, supplier, customer FROM persons ORDER BY pos")
-        .and_then(|mut st| -> rusqlite::Result<Vec<Person>> {
-            let v = st
-                .query_map([], |r| {
-                    Ok(Person { id: r.get(0)?, name: r.get(1)?, employee: r.get(2)?, supplier: r.get(3)?, customer: r.get(4)? })
-                })?
-                .collect::<Result<Vec<_>, _>>();
-            v
-        })
-        .unwrap_or_default();
-    db.person_tx = conn
-        .prepare("SELECT no, date, from_acc, from_sub, to_acc, to_sub, amount, notes, from_tr, to_tr FROM person_tx ORDER BY no")
-        // ملفات قديمة (قبل تحويل الخزينة ↔ الشخص) مفيهاش عمودي from_tr وto_tr
-        .or_else(|_| {
-            conn.prepare("SELECT no, date, from_acc, from_sub, to_acc, to_sub, amount, notes, NULL, NULL FROM person_tx ORDER BY no")
-        })
-        .and_then(|mut st| -> rusqlite::Result<Vec<PersonTx>> {
-            let v = st
-                .query_map([], |r| {
-                    Ok(PersonTx {
-                        no: r.get(0)?,
-                        date: r.get(1)?,
-                        from_acc: r.get(2)?,
-                        from_sub: r.get(3)?,
-                        to_acc: r.get(4)?,
-                        to_sub: r.get(5)?,
-                        from_tr: r.get(8)?,
-                        to_tr: r.get(9)?,
-                        amount: r.get(6)?,
-                        notes: r.get(7)?,
-                    })
-                })?
-                .collect::<Result<Vec<_>, _>>();
-            v
-        })
-        .unwrap_or_default();
-    Ok(db)
-}
 
 // ====================== الإعدادات ======================
 
-// أماكن التصدير/الاستيراد اللي البرنامج بيفتكرها
-#[derive(Default, Clone, Serialize, Deserialize)]
-struct Settings {
-    #[serde(default)]
-    export_dir: Option<String>,
-    #[serde(default)]
-    import_dir: Option<String>,
-}
 
-fn load_settings() -> Settings {
-    fs::read_to_string(SETTINGS_FILE)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
-}
 
-// ملف أسماء الأصناف والحسابات والخزائن (JSON)
-#[derive(Default, Serialize, Deserialize)]
-struct NamesFile {
-    #[serde(default)]
-    items: Vec<NameItem>,
-    #[serde(default)]
-    accounts: Vec<NameAccount>,
-    #[serde(default)]
-    treasuries: Vec<String>,
-    #[serde(default)]
-    persons: Vec<NamePerson>,
-}
 
-#[derive(Serialize, Deserialize)]
-struct NamePerson {
-    name: String,
-    #[serde(default)]
-    employee: bool,
-    #[serde(default)]
-    supplier: bool,
-    #[serde(default)]
-    customer: bool,
-}
 
-// صيغة قديمة (قبل إلغاء ربط الأشخاص): بتتقري وبتتحول لحسابات فرعية عادية
-#[derive(Serialize, Deserialize)]
-struct NamePersonSub {
-    name: String,
-}
 
-#[derive(Serialize, Deserialize)]
-struct NameItem {
-    name: String,
-    #[serde(default)]
-    service: bool,
-}
 
-#[derive(Serialize, Deserialize)]
-struct NameAccount {
-    name: String,
-    #[serde(default)]
-    subs: Vec<String>,
-    #[serde(default, skip_serializing)]
-    person_subs: Vec<NamePersonSub>,
-}
 
-impl Db {
-    // الملفات القديمة كانت بتخزّن موضع العنصر، دلوقتي بنخزّن معرّفه الثابت
-    fn migrate(&mut self) {
-        if self.version < 2 {
-            let items: Vec<u32> = self.items.iter().map(|n| n.id).collect();
-            let accs: Vec<u32> = self.accounts.iter().map(|n| n.id).collect();
-            let trs: Vec<u32> = self.treasuries.iter().map(|n| n.id).collect();
-            for inv in &mut self.invoices {
-                inv.lines.retain_mut(|l| match items.get(l.item as usize) {
-                    Some(&id) => {
-                        l.item = id;
-                        true
-                    }
-                    None => false,
-                });
-                inv.account = inv.account.and_then(|i| accs.get(i as usize).copied());
-                inv.treasury = inv.treasury.and_then(|i| trs.get(i as usize).copied());
-            }
-        }
-        if self.version < 3 {
-            for it in &mut self.items {
-                if SERVICE_NAMES.iter().any(|n| *n == it.name.trim()) {
-                    it.service = true;
-                }
-            }
-        }
-        if self.version < 4 {
-            // حسابات وخزائن افتراضية (المستخدم يقدر يعدّلها أو يحذفها)
-            if !self.accounts.iter().any(|a| a.name.trim() == "الرئيس") {
-                let _ = add_named(&mut self.accounts, "الرئيس", &mut self.next_account_id);
-            }
-            if !self.treasuries.iter().any(|t| t.name.trim() == DEFAULT_TREASURY) {
-                let _ = add_named(&mut self.treasuries, DEFAULT_TREASURY, &mut self.next_treasury_id);
-            }
-            if !self.treasuries.iter().any(|t| BANK_NAMES.iter().any(|n| *n == t.name.trim())) {
-                let _ = add_named(&mut self.treasuries, "البنك", &mut self.next_treasury_id);
-            }
-        }
-        if self.version < 5 && self.main_account.is_none() {
-            self.main_account = self
-                .accounts
-                .iter()
-                .find(|a| a.name.trim() == "الرئيس")
-                .map(|a| a.id);
-        }
-        if self.version < 7 {
-            // أرقام الحركات صارت فريدة بين حركات الخزينة والتحويلات مع الأشخاص
-            let mut next = self.transactions.iter().map(|t| t.no).max().unwrap_or(0);
-            self.person_tx.sort_by_key(|t| t.no);
-            for t in &mut self.person_tx {
-                next += 1;
-                t.no = next;
-            }
-        }
-        // قواعد البيانات القديمة لا تحتوي على عدادات؛ ابدأ بعد أكبر معرّف موجود.
-        // بعد ذلك تظل العدادات محفوظة حتى لو حُذف آخر عنصر من القائمة.
-        if self.next_item_id == 0 {
-            self.next_item_id = self.items.iter().map(|n| n.id).max().unwrap_or(0).saturating_add(1).max(1);
-        }
-        if self.next_account_id == 0 {
-            self.next_account_id = self.accounts.iter().map(|n| n.id).max().unwrap_or(0).saturating_add(1).max(1);
-        }
-        if self.next_treasury_id == 0 {
-            self.next_treasury_id = self.treasuries.iter().map(|n| n.id).max().unwrap_or(0).saturating_add(1).max(1);
-        }
-        self.version = 8;
-    }
-}
 
 // صف في تقرير حركة المخزن
 struct StockRow {
@@ -682,16 +161,6 @@ struct App {
 
 // ====================== أدوات مساعدة ======================
 
-fn norm_digits(s: &str) -> String {
-    s.trim()
-        .chars()
-        .map(|c| match c {
-            '٠'..='٩' => char::from_digit(c as u32 - '٠' as u32, 10).unwrap(),
-            '۰'..='۹' => char::from_digit(c as u32 - '۰' as u32, 10).unwrap(),
-            _ => c,
-        })
-        .collect()
-}
 
 // يقبل الأرقام العربية، وفواصل الآلاف (1,000,000)، والفاصلة العشرية (. أو ٫)
 fn parse_num(s: &str) -> Option<f64> {
@@ -751,46 +220,9 @@ fn sync_rows(cur: ModelRc<ReconRow>, new: Vec<ReconRow>) -> Option<ModelRc<Recon
     None
 }
 
-fn parse_date(s: &str) -> Option<NaiveDate> {
-    NaiveDate::parse_from_str(&norm_digits(s), "%Y-%m-%d").ok()
-}
 
-fn group_int(digits: &str) -> String {
-    let n = digits.chars().count();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (n - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
 
-// الكمية: حتى 3 أرقام عشرية بدون أصفار زائدة، مع فواصل الآلاف
-fn fmt_qty(x: f64) -> String {
-    let s = format!("{:.3}", x.abs());
-    let (i, f) = s.split_once('.').unwrap();
-    let f = f.trim_end_matches('0');
-    let sign = if x < -0.0005 { "-" } else { "" };
-    if f.is_empty() {
-        format!("{}{}", sign, group_int(i))
-    } else {
-        format!("{}{}.{}", sign, group_int(i), f)
-    }
-}
 
-// المبالغ: بنخفي ".00" (الصفرين) لو الرقم صحيح، ونفضّل الكسور لو موجودة
-fn fmt_money(x: f64) -> String {
-    let s = format!("{:.2}", x.abs());
-    let (i, f) = s.split_once('.').unwrap();
-    let sign = if x < -0.005 { "-" } else { "" };
-    if f == "00" {
-        format!("{}{}", sign, group_int(i))
-    } else {
-        format!("{}{}.{}", sign, group_int(i), f)
-    }
-}
 
 // تنسيق أثناء الكتابة: 1000000 -> 1,000,000
 fn fmt_input(s: &str) -> String {
@@ -823,10 +255,6 @@ fn fmt_input(s: &str) -> String {
     out
 }
 
-// حقول الأرقام: مفيش حروف. 1 = أرقام صحيحة فقط (الأكواد)، 2 = تاريخ (أرقام و -)
-fn digits_only(s: &str) -> String {
-    norm_digits(s).chars().filter(|c| c.is_ascii_digit()).collect()
-}
 
 fn date_chars(s: &str) -> String {
     norm_digits(s)
@@ -875,74 +303,13 @@ fn strs(v: impl Iterator<Item = String>) -> ModelRc<SharedString> {
     model(v.map(SharedString::from).collect())
 }
 
-fn add_named(list: &mut Vec<Named>, name: &str, next_id: &mut u32) -> Result<(), String> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err("اكتب الاسم أولاً".into());
-    }
-    if list.iter().any(|n| n.name == name) {
-        return Err("الاسم موجود بالفعل".into());
-    }
-    let minimum = list.iter().map(|n| n.id).max().unwrap_or(0).saturating_add(1).max(1);
-    let id = (*next_id).max(minimum);
-    *next_id = id.checked_add(1).ok_or("وصل عدد المعرّفات للحد الأقصى")?;
-    let service = SERVICE_NAMES.iter().any(|n| *n == name);
-    list.push(Named { id, name: name.to_string(), service, last_price: None, subs: vec![] });
-    Ok(())
-}
 
-fn add_person(list: &mut Vec<Person>, name: &str) -> Result<(), String> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err("اكتب الاسم أولاً".into());
-    }
-    if list.iter().any(|p| p.name == name) {
-        return Err("الاسم موجود بالفعل".into());
-    }
-    let id = list.iter().map(|p| p.id).max().unwrap_or(0) + 1;
-    list.push(Person { id, name: name.to_string(), employee: false, supplier: false, customer: false });
-    Ok(())
-}
 
-// موضع الحساب الفرعي رقم idx (لو داخل النطاق)
-fn reg_pos(subs: &[Named], idx: i32) -> Option<usize> {
-    if idx < 0 || idx as usize >= subs.len() {
-        None
-    } else {
-        Some(idx as usize)
-    }
-}
 
-// الرقم المكتوب = ترتيب العنصر في القائمة (1 = أول عنصر)
-fn find_by_code(list: &[Named], text: &str) -> Option<u32> {
-    parse_num(text)
-        .filter(|v| v.fract() == 0.0 && *v >= 1.0)
-        .and_then(|v| list.get(v as usize - 1))
-        .map(|n| n.id)
-}
 
-fn pos_of(list: &[Named], uid: Option<u32>) -> Option<usize> {
-    uid.and_then(|u| list.iter().position(|n| n.id == u))
-}
 
-fn name_of(list: &[Named], uid: Option<u32>) -> String {
-    pos_of(list, uid).map_or(String::new(), |p| list[p].name.clone())
-}
 
-fn code_of(list: &[Named], uid: Option<u32>) -> String {
-    pos_of(list, uid).map_or(String::new(), |p| (p + 1).to_string())
-}
 
-// اسم الحساب للعرض: "الحساب" أو "الحساب / الفرعي"
-fn account_text(list: &[Named], acc: Option<u32>, sub: Option<u32>) -> String {
-    let Some(a) = acc.and_then(|u| list.iter().find(|n| n.id == u)) else {
-        return String::new();
-    };
-    match sub.and_then(|s| a.subs.iter().find(|n| n.id == s)) {
-        Some(s) => format!("{} / {}", a.name, s.name),
-        None => a.name.clone(),
-    }
-}
 
 fn numbered(list: &[Named]) -> ModelRc<SharedString> {
     strs(list.iter().enumerate().map(|(i, n)| format!("{} - {}", i + 1, n.name)))
@@ -1175,21 +542,31 @@ fn cal_cells(y: i32, m: u32) -> Vec<i32> {
 // ====================== منطق البرنامج ======================
 
 impl App {
-    fn new() -> Self {
-        let conn = open_db(DB_FILE)
-            .or_else(|_| open_db(":memory:"))
-            .expect("تعذّر فتح قاعدة البيانات");
+    fn new() -> Result<Self, String> {
+        let path = db_path();
+        // مفيش قاعدة في الذاكرة خلاص: لو الملف مش قادر يفتح، البرنامج يقف ويقول السبب
+        let db_str = path.to_string_lossy().to_string();
+        let conn = open_db(&db_str).map_err(|e| {
+            format!(
+                "تعذّر فتح قاعدة البيانات:\n{}\n\n{}\n\nاتأكد إن المجلد موجود وإن الملف مش مفتوح في برنامج تاني، وإن لك صلاحية كتابة فيه.",
+                path.display(),
+                e
+            )
+        })?;
         let mut db: Db = if db_has_data(&conn).unwrap_or(false) {
             load_db(&conn).unwrap_or_default()
         } else {
             // أول تشغيل بعد التحويل لـ SQLite: انقل بيانات JSON القديمة (لو موجودة)
-            fs::read_to_string(DATA_FILE)
+            fs::read_to_string(legacy_json_path())
                 .ok()
                 .and_then(|s| serde_json::from_str(&s).ok())
                 .unwrap_or_default()
         };
         db.migrate();
-        let _ = save_db(&conn, &db);
+        // أول حفظ: لو فشل هنا يبقى البرنامج مش قادر يكتب أصلًا، فوقف بدل ما يشتغل ويضيّع الشغل
+        save_db(&conn, &db).map_err(|e| {
+            format!("تعذّر حفظ قاعدة البيانات في:\n{}\n\n{}", path.display(), e)
+        })?;
         let today = Local::now().date_naive();
         let mut app = App {
             db,
@@ -1264,7 +641,7 @@ impl App {
         app.ensure_draft(1);
         app.cur = app.last_of_kind(0);
         app.last_cur = [app.cur, app.last_of_kind(1)];
-        app
+        Ok(app)
     }
 
     // ---- أنواع الفواتير (شراء / بيع) ----
@@ -1306,14 +683,16 @@ impl App {
         Ok(())
     }
 
-    fn persist(&self) {
-        let _ = save_db(&self.conn, &self.db);
+    // الحفظ بيرجّع الخطأ بدل ما يبلعه: اللي بينادي بيتصرف ويوري المستخدم
+    fn persist(&self) -> Result<(), String> {
+        save_db(&self.conn, &self.db)
+            .map_err(|e| format!("تعذّر حفظ البيانات: {} — آخر تعديل لسه مش محفوظ على القرص", e))
     }
 
     // ---- الإعدادات: تصدير / استيراد ----
     fn save_settings(&self) {
         if let Ok(s) = serde_json::to_string_pretty(&self.settings) {
-            let _ = fs::write(SETTINGS_FILE, s);
+            let _ = fs::write(settings_path(), s);
         }
     }
 
@@ -1484,12 +863,12 @@ impl App {
             return Ok(());
         };
         // ممنوع التصدير فوق قاعدة البيانات الشغّالة نفسها
-        if let (Ok(a), Ok(b)) = (fs::canonicalize(&path), fs::canonicalize(DB_FILE)) {
+        if let (Ok(a), Ok(b)) = (fs::canonicalize(&path), fs::canonicalize(db_path())) {
             if a == b {
                 return Err("اختر ملفًا غير قاعدة البيانات الحالية".into());
             }
         }
-        self.persist();
+        self.persist()?;
         if path.exists() {
             fs::remove_file(&path).map_err(|e| format!("تعذّر استبدال الملف: {}", e))?;
         }
@@ -4013,7 +3392,7 @@ impl App {
             let _ = fs::remove_dir_all(&staging);
             return Ok(None);
         }
-        self.persist();
+        self.persist()?;
         Ok(Some(UpdateJob { project, cargo, staging, files }))
     }
 }
@@ -4309,7 +3688,9 @@ fn run_with(
     }
     app.fix_defaults();
     if r.is_ok() && persist {
-        app.persist();
+        if let Err(e) = app.persist() {
+            ui.set_status(e.as_str().into());
+        }
     }
     refresh(&ui, &mut app);
 }
@@ -4323,16 +3704,20 @@ fn run_dlg(
     let Some(ui) = w.upgrade() else { return false };
     let mut app = a.borrow_mut();
     let r = f(&mut app);
+    let mut ok = r.is_ok();
     match &r {
-        Ok(()) => {
-            ui.set_acc_dlg_error("".into());
-            app.persist();
-        }
+        Ok(()) => match app.persist() {
+            Ok(()) => ui.set_acc_dlg_error("".into()),
+            Err(e) => {
+                ok = false;
+                ui.set_acc_dlg_error(e.as_str().into());
+            }
+        },
         Err(e) => ui.set_acc_dlg_error(e.as_str().into()),
     }
     app.fix_defaults();
     refresh(&ui, &mut app);
-    r.is_ok()
+    ok
 }
 
 // عملية داخل نافذة الشخص: الخطأ بيظهر جوّاها
@@ -4344,15 +3729,19 @@ fn run_pdlg(
     let Some(ui) = w.upgrade() else { return false };
     let mut app = a.borrow_mut();
     let r = f(&mut app);
+    let mut ok = r.is_ok();
     match &r {
-        Ok(()) => {
-            ui.set_person_dlg_error("".into());
-            app.persist();
-        }
+        Ok(()) => match app.persist() {
+            Ok(()) => ui.set_person_dlg_error("".into()),
+            Err(e) => {
+                ok = false;
+                ui.set_person_dlg_error(e.as_str().into());
+            }
+        },
         Err(e) => ui.set_person_dlg_error(e.as_str().into()),
     }
     refresh(&ui, &mut app);
-    r.is_ok()
+    ok
 }
 
 // عمليات نافذة الإعدادات (تصدير/استيراد): الخطأ بيظهر جوّاها
@@ -4370,7 +3759,9 @@ fn run_settings(
         Ok(()) => {
             ui.set_settings_error("".into());
             if persist {
-                app.persist();
+                if let Err(e) = app.persist() {
+                    ui.set_settings_error(e.as_str().into());
+                }
             }
         }
         Err(e) => ui.set_settings_error(e.as_str().into()),
@@ -4389,17 +3780,21 @@ fn run_tf(
     let Some(ui) = w.upgrade() else { return false };
     let mut app = a.borrow_mut();
     let r = f(&mut app);
+    let mut ok = r.is_ok();
     match &r {
         Ok(()) => {
             ui.set_tf_error("".into());
             if persist {
-                app.persist();
+                if let Err(e) = app.persist() {
+                    ok = false;
+                    ui.set_tf_error(e.as_str().into());
+                }
             }
         }
         Err(e) => ui.set_tf_error(e.as_str().into()),
     }
     refresh(&ui, &mut app);
-    r.is_ok()
+    ok
 }
 
 // عملية بتغيّر البيانات (بتحفظ في الملف)
@@ -4425,8 +3820,20 @@ fn main() -> Result<(), slint::PlatformError> {
         o.push(".old");
         let _ = fs::remove_file(PathBuf::from(o));
     }
+    let app = match App::new() {
+        Ok(a) => Rc::new(RefCell::new(a)),
+        Err(e) => {
+            // قاعدة البيانات مش قادرة تفتح/تتحفظ: نوقف ونقول السبب، مش نشتغل ونضيّع الشغل
+            rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Error)
+                .set_title("تعذّر بدء البرنامج")
+                .set_description(e.as_str())
+                .set_buttons(rfd::MessageButtons::Ok)
+                .show();
+            return Ok(());
+        }
+    };
     let ui = MainWindow::new()?;
-    let app = Rc::new(RefCell::new(App::new()));
 
     ui.on_format_number(|t| fmt_input(&t).into());
     ui.on_format_signed(|t| fmt_signed_input(&t).into());
@@ -4549,15 +3956,19 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(ui) = w.upgrade() else { return false };
             let mut app = a.borrow_mut();
             let r = app.submit_add(&d, &amt, &n);
+            let mut ok = r.is_ok();
             match &r {
-                Ok(()) => {
-                    ui.set_tf_error("".into());
-                    app.persist();
-                }
+                Ok(()) => match app.persist() {
+                    Ok(()) => ui.set_tf_error("".into()),
+                    Err(e) => {
+                        ok = false;
+                        ui.set_tf_error(e.as_str().into());
+                    }
+                },
                 Err(e) => ui.set_tf_error(e.as_str().into()),
             }
             refresh(&ui, &mut app);
-            r.is_ok()
+            ok
         });
     }
     {
@@ -4566,15 +3977,19 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(ui) = w.upgrade() else { return false };
             let mut app = a.borrow_mut();
             let r = app.submit_transfer(&d, &amt, &n);
+            let mut ok = r.is_ok();
             match &r {
-                Ok(()) => {
-                    ui.set_tf_error("".into());
-                    app.persist();
-                }
+                Ok(()) => match app.persist() {
+                    Ok(()) => ui.set_tf_error("".into()),
+                    Err(e) => {
+                        ok = false;
+                        ui.set_tf_error(e.as_str().into());
+                    }
+                },
                 Err(e) => ui.set_tf_error(e.as_str().into()),
             }
             refresh(&ui, &mut app);
-            r.is_ok()
+            ok
         });
     }
     // ---- نافذة الحساب والحسابات الفرعية ----
@@ -4642,15 +4057,19 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(ui) = w.upgrade() else { return false };
             let mut app = a.borrow_mut();
             let r = app.save_item(&n, s);
+            let mut ok = r.is_ok();
             match &r {
-                Ok(()) => {
-                    ui.set_item_dlg_error("".into());
-                    app.persist();
-                }
+                Ok(()) => match app.persist() {
+                    Ok(()) => ui.set_item_dlg_error("".into()),
+                    Err(e) => {
+                        ok = false;
+                        ui.set_item_dlg_error(e.as_str().into());
+                    }
+                },
                 Err(e) => ui.set_item_dlg_error(e.as_str().into()),
             }
             refresh(&ui, &mut app);
-            r.is_ok()
+            ok
         });
     }
     {
@@ -4659,15 +4078,19 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(ui) = w.upgrade() else { return false };
             let mut app = a.borrow_mut();
             let r = app.delete_item_dialog();
+            let mut ok = r.is_ok();
             match &r {
-                Ok(()) => {
-                    ui.set_item_dlg_error("".into());
-                    app.persist();
-                }
+                Ok(()) => match app.persist() {
+                    Ok(()) => ui.set_item_dlg_error("".into()),
+                    Err(e) => {
+                        ok = false;
+                        ui.set_item_dlg_error(e.as_str().into());
+                    }
+                },
                 Err(e) => ui.set_item_dlg_error(e.as_str().into()),
             }
             refresh(&ui, &mut app);
-            r.is_ok()
+            ok
         });
     }
     hook_view!(ui, app, on_show_stock, |ap, f, t| ap.show_stock(&f, &t));
@@ -4695,15 +4118,19 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(ui) = w.upgrade() else { return false };
             let mut app = a.borrow_mut();
             let r = app.apply_edit(&q, &p);
+            let mut ok = r.is_ok();
             match &r {
-                Ok(()) => {
-                    ui.set_edit_error("".into());
-                    app.persist();
-                }
+                Ok(()) => match app.persist() {
+                    Ok(()) => ui.set_edit_error("".into()),
+                    Err(e) => {
+                        ok = false;
+                        ui.set_edit_error(e.as_str().into());
+                    }
+                },
                 Err(e) => ui.set_edit_error(e.as_str().into()),
             }
             refresh(&ui, &mut app);
-            r.is_ok()
+            ok
         });
     }
 
@@ -4715,8 +4142,10 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(d) = parse_date(&t) {
                 let mut app = a.borrow_mut();
                 app.set_date(d);
-                app.persist();
-                ui.set_status("".into());
+                match app.persist() {
+                    Ok(()) => ui.set_status("".into()),
+                    Err(e) => ui.set_status(e.as_str().into()),
+                }
             } else {
                 ui.set_status("التاريخ لازم يكون بالشكل 2026-11-11 (أو اختره من التقويم)".into());
             }
@@ -4767,11 +4196,14 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     {
-        let a = app.clone();
+        let (w, a) = (ui.as_weak(), app.clone());
         ui.on_notes_edited(move |t| {
+            let Some(ui) = w.upgrade() else { return };
             let mut app = a.borrow_mut();
             app.inv().notes = t.to_string();
-            app.persist();
+            if let Err(e) = app.persist() {
+                ui.set_status(e.as_str().into());
+            }
         });
     }
 

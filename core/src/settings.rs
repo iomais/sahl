@@ -1,0 +1,136 @@
+use std::fs;
+
+use crate::lists::add_named;
+use crate::model::*;
+use crate::paths::settings_path;
+
+// أماكن التصدير/الاستيراد اللي البرنامج بيفتكرها
+#[derive(Default, Clone, Serialize, Deserialize)]
+pub struct Settings {
+    #[serde(default)]
+    pub export_dir: Option<String>,
+    #[serde(default)]
+    pub import_dir: Option<String>,
+}
+
+pub fn load_settings() -> Settings {
+    fs::read_to_string(settings_path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+// ملف أسماء الأصناف والحسابات والخزائن (JSON)
+#[derive(Default, Serialize, Deserialize)]
+pub struct NamesFile {
+    #[serde(default)]
+    pub items: Vec<NameItem>,
+    #[serde(default)]
+    pub accounts: Vec<NameAccount>,
+    #[serde(default)]
+    pub treasuries: Vec<String>,
+    #[serde(default)]
+    pub persons: Vec<NamePerson>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct NamePerson {
+    pub name: String,
+    #[serde(default)]
+    pub employee: bool,
+    #[serde(default)]
+    pub supplier: bool,
+    #[serde(default)]
+    pub customer: bool,
+}
+
+// صيغة قديمة (قبل إلغاء ربط الأشخاص): بتتقري وبتتحول لحسابات فرعية عادية
+#[derive(Serialize, Deserialize)]
+pub struct NamePersonSub {
+    pub name: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct NameItem {
+    pub name: String,
+    #[serde(default)]
+    pub service: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct NameAccount {
+    pub name: String,
+    #[serde(default)]
+    pub subs: Vec<String>,
+    #[serde(default, skip_serializing)]
+    pub person_subs: Vec<NamePersonSub>,
+}
+
+impl Db {
+    // الملفات القديمة كانت بتخزّن موضع العنصر، دلوقتي بنخزّن معرّفه الثابت
+    pub fn migrate(&mut self) {
+        if self.version < 2 {
+            let items: Vec<u32> = self.items.iter().map(|n| n.id).collect();
+            let accs: Vec<u32> = self.accounts.iter().map(|n| n.id).collect();
+            let trs: Vec<u32> = self.treasuries.iter().map(|n| n.id).collect();
+            for inv in &mut self.invoices {
+                inv.lines.retain_mut(|l| match items.get(l.item as usize) {
+                    Some(&id) => {
+                        l.item = id;
+                        true
+                    }
+                    None => false,
+                });
+                inv.account = inv.account.and_then(|i| accs.get(i as usize).copied());
+                inv.treasury = inv.treasury.and_then(|i| trs.get(i as usize).copied());
+            }
+        }
+        if self.version < 3 {
+            for it in &mut self.items {
+                if SERVICE_NAMES.iter().any(|n| *n == it.name.trim()) {
+                    it.service = true;
+                }
+            }
+        }
+        if self.version < 4 {
+            // حسابات وخزائن افتراضية (المستخدم يقدر يعدّلها أو يحذفها)
+            if !self.accounts.iter().any(|a| a.name.trim() == "الرئيس") {
+                let _ = add_named(&mut self.accounts, "الرئيس", &mut self.next_account_id);
+            }
+            if !self.treasuries.iter().any(|t| t.name.trim() == DEFAULT_TREASURY) {
+                let _ = add_named(&mut self.treasuries, DEFAULT_TREASURY, &mut self.next_treasury_id);
+            }
+            if !self.treasuries.iter().any(|t| BANK_NAMES.iter().any(|n| *n == t.name.trim())) {
+                let _ = add_named(&mut self.treasuries, "البنك", &mut self.next_treasury_id);
+            }
+        }
+        if self.version < 5 && self.main_account.is_none() {
+            self.main_account = self
+                .accounts
+                .iter()
+                .find(|a| a.name.trim() == "الرئيس")
+                .map(|a| a.id);
+        }
+        if self.version < 7 {
+            // أرقام الحركات صارت فريدة بين حركات الخزينة والتحويلات مع الأشخاص
+            let mut next = self.transactions.iter().map(|t| t.no).max().unwrap_or(0);
+            self.person_tx.sort_by_key(|t| t.no);
+            for t in &mut self.person_tx {
+                next += 1;
+                t.no = next;
+            }
+        }
+        // قواعد البيانات القديمة لا تحتوي على عدادات؛ ابدأ بعد أكبر معرّف موجود.
+        // بعد ذلك تظل العدادات محفوظة حتى لو حُذف آخر عنصر من القائمة.
+        if self.next_item_id == 0 {
+            self.next_item_id = self.items.iter().map(|n| n.id).max().unwrap_or(0).saturating_add(1).max(1);
+        }
+        if self.next_account_id == 0 {
+            self.next_account_id = self.accounts.iter().map(|n| n.id).max().unwrap_or(0).saturating_add(1).max(1);
+        }
+        if self.next_treasury_id == 0 {
+            self.next_treasury_id = self.treasuries.iter().map(|n| n.id).max().unwrap_or(0).saturating_add(1).max(1);
+        }
+        self.version = 8;
+    }
+}

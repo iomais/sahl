@@ -1,0 +1,17 @@
+// سهّل — طبقة المنطق والبيانات (مشتركة بين واجهة Slint القديمة وواجهة Tauri الجديدة)
+pub mod db;
+pub mod lists;
+pub mod model;
+pub mod paths;
+pub mod settings;
+pub mod store;
+pub mod text;
+
+pub mod prelude {
+    pub use crate::db::*;
+    pub use crate::lists::*;
+    pub use crate::model::*;
+    pub use crate::paths::*;
+    pub use crate::settings::*;
+    pub use crate::text::*;
+}
