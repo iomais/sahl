@@ -11,6 +11,7 @@ pub mod stock;
 pub mod xlsx;
 pub mod text;
 pub mod treasury;
+pub mod update;
 
 pub mod prelude {
     pub use crate::db::*;
