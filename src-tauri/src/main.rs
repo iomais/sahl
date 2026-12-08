@@ -13,7 +13,7 @@ use tauri::State;
 
 struct AppState(Mutex<Store>);
 
-fn lock(state: &State<AppState>) -> Result<std::sync::MutexGuard<'_, Store>, String> {
+fn lock<'a>(state: &'a State<'_, AppState>) -> Result<std::sync::MutexGuard<'a, Store>, String> {
     state.0.lock().map_err(|_| "تعذّر الوصول للبيانات (قفل داخلي)".to_string())
 }
 
@@ -349,7 +349,7 @@ fn db_import(state: State<AppState>) -> Result<String, String> {
     let Some(path) = rfd::FileDialog::new()
         .set_title("استيراد قاعدة بيانات")
         .add_filter("SQLite", &["db", "sqlite", "sqlite3"])
-        .open_file()
+        .pick_file()
     else {
         return Ok(String::new());
     };
@@ -403,7 +403,7 @@ fn names_import(state: State<AppState>) -> Result<String, String> {
     let Some(path) = rfd::FileDialog::new()
         .set_title("استيراد الأسماء")
         .add_filter("JSON", &["json"])
-        .open_file()
+        .pick_file()
     else {
         return Ok(String::new());
     };
