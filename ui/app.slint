@@ -1,0 +1,3484 @@
+import { ListView } from "std-widgets.slint";
+
+// =====================================================
+//  الألوان (ثيم مريح للعين) - عدّل الألوان من هنا فقط
+// =====================================================
+global Theme {
+    out property <color> bg: #f1eee6;
+    out property <color> surface: #fbf9f4;
+    out property <color> input-bg: #fffefb;
+    out property <color> border: #d6d0c2;
+    out property <color> text: #33403d;
+    out property <color> muted: #7d8681;
+    out property <color> accent: #3d7f70;
+    out property <color> accent-soft: #d9e9e2;
+    out property <color> danger: #b4503f;
+    out property <color> header: #e2ebe6;
+    out property <color> row-alt: #f6f3ec;
+    out property <color> editable: #eaf2ee;
+    out property <color> row-sel: #dce6f0;   // الصف المختار في كشف الخزينة
+    out property <color> cell-sel: #b7cde2;  // الخلية المختارة
+    out property <length> radius: 8px;
+}
+
+export struct StmtView {
+    serial: string,
+    movement: string,
+    date: string,
+    income: string,
+    outgo: string,
+    balance: string,
+    account: string,
+    notes: string,
+    inv: int, // موضع الفاتورة (-1 للرصيد السابق)
+    tx: int,  // رقم حركة الخزينة (إضافة/تحويل)، -1 لو مش حركة
+}
+
+export struct StockView {
+    code: string,
+    name: string,
+    opening: string,
+    sales: string,
+    purchases: string,
+    balance: string,
+    uid: int,
+}
+
+export struct ReconRow {
+    kind: int,     // 0 محسوب، 1 مبلغ قابل للتعديل، 2 اسم + مبلغ + حذف، 3 حساب فرعي (علامة + رصيد)، 4 عنوان قسم، 5 زر إضافة
+    grp: int,
+    idx: int,
+    label: string,
+    value: string,
+    checked: bool,
+    strong: bool,
+    tone: int,     // 0 عادي، 1 مطابق، 2 فرق
+}
+
+export struct TagView {
+    id: int,
+    text: string,
+    off: float, // البعد عن الحافة اليمنى
+    y: float,
+    w: float,
+    on: bool,     // للحسابات: كل حساباته الفرعية مضافة للمقارنة (مربع الاختيار)
+    active: bool, // للحسابات: الحساب اللي وسومه معروضة
+}
+
+export struct LineView {
+    code: string,
+    name: string,
+    qty: string,
+    price: string,
+    total: string,
+    stock: string,
+}
+
+// =====================================================
+//  مكوّنات صغيرة
+// =====================================================
+component AppButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary: false;
+    in property <bool> danger: false;
+    in property <bool> enabled: true;   // false = معطّل: يظهر باهتًا ويتغير مؤشر الماوس لعلامة المنع
+    callback clicked();
+
+    height: 36px;
+    min-width: 72px;
+    preferred-width: label.preferred-width + 28px;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: root.primary ? Theme.accent : (root.danger ? Theme.danger : Theme.border);
+    background: !root.enabled
+        ? Theme.surface
+        : (root.primary
+            ? (ta.pressed ? Theme.accent.darker(0.2) : (ta.has-hover ? Theme.accent.darker(0.1) : Theme.accent))
+            : (ta.pressed ? Theme.accent-soft.darker(0.1) : (ta.has-hover ? Theme.accent-soft : Theme.surface)));
+
+    ta := TouchArea {
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.not-allowed;
+        clicked => { if (root.enabled) { root.clicked(); } }
+    }
+    label := Text {
+        text: root.text;
+        color: root.primary ? white : (root.danger ? Theme.danger : Theme.text);
+        font-size: 14px;
+        font-weight: 600;
+        horizontal-alignment: TextHorizontalAlignment.center;
+        vertical-alignment: TextVerticalAlignment.center;
+        opacity: root.enabled ? 1.0 : 0.5;
+    }
+}
+
+component AppInput inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    in property <TextHorizontalAlignment> align: TextHorizontalAlignment.right;
+    out property <bool> focused: input.has-focus;
+    callback accepted();
+    callback edited(string);
+    public function focus-input() { input.focus(); }
+    public function select-input() { input.select-all(); }
+    // ينقل المؤشر لآخر النص (بعد إضافة الفواصل)
+    public function end-cursor() {
+        input.set-selection-offsets(input.text.character-count, input.text.character-count);
+    }
+
+    height: 36px;
+    min-width: 60px;
+    background: Theme.input-bg;
+    border-radius: Theme.radius;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.border;
+
+    TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => { input.focus(); }
+    }
+    Text {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        visible: input.text == "";
+        text: root.placeholder;
+        color: Theme.muted;
+        font-size: 14px;
+        horizontal-alignment: root.align;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: TextOverflow.elide;
+    }
+    input := TextInput {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        color: Theme.text;
+        font-size: 15px;
+        horizontal-alignment: root.align;
+        vertical-alignment: TextVerticalAlignment.center;
+        selection-background-color: Theme.accent-soft;
+        selection-foreground-color: Theme.text;
+        single-line: true;
+        accepted => { root.accepted(); }
+        edited => { root.edited(self.text); }
+    }
+}
+
+// بديل القائمة المنسدلة: مربع يفتح نافذة اختيار فيها بحث
+component PickerBox inherits Rectangle {
+    in property <string> text;
+    in property <string> placeholder;
+    in property <bool> disabled: false;
+    callback clicked();
+
+    height: 36px;
+    min-width: 160px;
+    background: root.disabled ? Theme.bg : Theme.input-bg;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: (ta.has-hover && !root.disabled) ? Theme.accent : Theme.border;
+
+    ta := TouchArea {
+        mouse-cursor: root.disabled ? MouseCursor.not-allowed : MouseCursor.pointer;
+        clicked => { if (!root.disabled) { root.clicked(); } }
+    }
+    Text {
+        x: 34px;
+        width: parent.width - 44px;
+        height: parent.height;
+        text: root.text != "" ? root.text : root.placeholder;
+        color: (root.text != "" && !root.disabled) ? Theme.text : Theme.muted;
+        font-size: 15px;
+        horizontal-alignment: TextHorizontalAlignment.right;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: TextOverflow.elide;
+    }
+    Text {
+        x: 10px;
+        height: parent.height;
+        visible: !root.disabled;
+        text: "▾";
+        color: Theme.muted;
+        vertical-alignment: TextVerticalAlignment.center;
+    }
+}
+
+component Field inherits VerticalLayout {
+    in property <string> label;
+    spacing: 4px;
+    Text {
+        text: root.label;
+        font-size: 12px;
+        color: Theme.muted;
+        horizontal-alignment: TextHorizontalAlignment.right;
+    }
+    @children
+}
+
+component Cell inherits Rectangle {
+    in property <string> text;
+    in property <bool> editable: false;
+    in property <bool> strong: false;
+    in property <bool> cell-selected: false;
+    in property <TextHorizontalAlignment> align: TextHorizontalAlignment.center;
+    callback clicked();
+    callback double-clicked();
+
+    background: root.cell-selected ? Theme.cell-sel : (root.editable ? (ta.has-hover ? Theme.accent-soft : Theme.editable) : transparent);
+    border-radius: 5px;
+
+    ta := TouchArea {
+        mouse-cursor: root.editable ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+        double-clicked => { root.double-clicked(); }
+    }
+    Text {
+        x: 8px;
+        width: parent.width - 16px;
+        height: parent.height;
+        text: root.text;
+        color: Theme.text;
+        font-size: 14px;
+        font-weight: root.strong ? 700 : 400;
+        horizontal-alignment: root.align;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: TextOverflow.elide;
+    }
+}
+
+// قائمة المطابقة: صفوف محسوبة وصفوف قابلة للتعديل (الأول على اليمين)
+component ReconList inherits Rectangle {
+    in property <[ReconRow]> rows;
+    in property <string> title;
+    callback toggled(int);
+    callback name-edited(int, int, string);
+    callback amount-edited(int, int, string);
+    callback add(int);
+    callback remove(int, int);
+    pure callback format-signed(string) -> string;
+
+    background: Theme.surface;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: 6px;
+        spacing: 4px;
+
+        Rectangle {
+            height: 38px;
+            background: Theme.header;
+            border-radius: 6px;
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: 16px;
+                font-weight: 700;
+                horizontal-alignment: TextHorizontalAlignment.center;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+        }
+
+        ListView {
+            vertical-stretch: 1;
+            for r[i] in root.rows : Rectangle {
+                height: 40px;
+                border-radius: 6px;
+                background: r.kind == 4 ? Theme.accent-soft : (r.strong ? Theme.header : (mod(i, 2) == 0 ? Theme.surface : Theme.row-alt));
+
+                if r.kind == 4 : Text {
+                    x: 10px;
+                    width: parent.width - 20px;
+                    height: parent.height;
+                    text: r.label;
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: 700;
+                    horizontal-alignment: TextHorizontalAlignment.right;
+                    vertical-alignment: TextVerticalAlignment.center;
+                }
+
+                if r.kind == 5 : AppButton {
+                    x: 4px;
+                    y: 4px;
+                    width: parent.width - 8px;
+                    height: 32px;
+                    text: r.label;
+                    clicked => { root.add(r.grp); }
+                }
+
+                if r.kind <= 3 : HorizontalLayout {
+                    padding: 4px;
+                    spacing: 4px;
+
+                    if r.kind == 2 : Rectangle {
+                        width: 30px;
+                        TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.remove(r.grp, r.idx); }
+                        }
+                        Text {
+                            text: "✕";
+                            color: Theme.danger;
+                            font-size: 15px;
+                            horizontal-alignment: TextHorizontalAlignment.center;
+                            vertical-alignment: TextVerticalAlignment.center;
+                        }
+                    }
+
+                    if r.kind == 0 || r.kind == 3 : Rectangle {
+                        width: 150px;
+                        Text {
+                            text: r.value;
+                            color: r.tone == 1 ? Theme.accent : (r.tone == 2 ? Theme.danger : Theme.text);
+                            font-size: 14px;
+                            font-weight: r.strong ? 700 : 400;
+                            horizontal-alignment: TextHorizontalAlignment.center;
+                            vertical-alignment: TextVerticalAlignment.center;
+                        }
+                    }
+
+                    if r.kind == 1 || r.kind == 2 : AppInput {
+                        width: 150px;
+                        height: 32px;
+                        placeholder: "0";
+                        align: TextHorizontalAlignment.center;
+                        text: r.value;
+                        edited(t) => { self.text = root.format-signed(t); self.end-cursor(); }
+                        accepted => { root.amount-edited(r.grp, r.idx, self.text); }
+                        changed focused => {
+                            if (!self.focused) { root.amount-edited(r.grp, r.idx, self.text); }
+                        }
+                    }
+
+                    if r.kind == 2 : AppInput {
+                        horizontal-stretch: 1;
+                        height: 32px;
+                        placeholder: "الاسم";
+                        text: r.label;
+                        accepted => { root.name-edited(r.grp, r.idx, self.text); }
+                        changed focused => {
+                            if (!self.focused) { root.name-edited(r.grp, r.idx, self.text); }
+                        }
+                    }
+
+                    if r.kind != 2 : Text {
+                        horizontal-stretch: 1;
+                        text: r.label;
+                        color: r.tone == 1 ? Theme.accent : (r.tone == 2 ? Theme.danger : Theme.text);
+                        font-size: 14px;
+                        font-weight: r.strong ? 700 : 400;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                        vertical-alignment: TextVerticalAlignment.center;
+                        overflow: TextOverflow.elide;
+                    }
+
+                    if r.kind == 3 : Rectangle {
+                        width: 32px;
+                        TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.toggled(r.idx); }
+                        }
+                        Rectangle {
+                            x: (parent.width - 24px) / 2;
+                            y: (parent.height - 24px) / 2;
+                            width: 24px;
+                            height: 24px;
+                            border-radius: 6px;
+                            border-width: 2px;
+                            border-color: r.checked ? Theme.accent : Theme.border;
+                            background: r.checked ? Theme.accent : Theme.input-bg;
+                            if r.checked : Path {
+                                x: 3px;
+                                y: 3px;
+                                width: 18px;
+                                height: 18px;
+                                viewbox-width: 24;
+                                viewbox-height: 24;
+                                commands: "M 4 12 L 9 17 L 20 6";
+                                stroke: white;
+                                stroke-width: 2.5px;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component TabBtn inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked();
+
+    height: 44px;
+    preferred-width: label.preferred-width + 36px;
+
+    TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+    Rectangle {
+        y: parent.height - 3px;
+        height: 3px;
+        background: root.active ? Theme.accent : transparent;
+    }
+    label := Text {
+        text: root.text;
+        color: root.active ? Theme.accent : Theme.muted;
+        font-size: 15px;
+        font-weight: root.active ? 700 : 500;
+        horizontal-alignment: TextHorizontalAlignment.center;
+        vertical-alignment: TextVerticalAlignment.center;
+    }
+}
+
+// زر الإعدادات (ترس)
+component GearButton inherits Rectangle {
+    callback clicked();
+    property <brush> bg: ta.pressed ? Theme.accent-soft.darker(0.1) : (ta.has-hover ? Theme.accent-soft : Theme.surface);
+
+    width: 38px;
+    height: 34px;
+    border-radius: Theme.radius;
+    background: root.bg;
+
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+    Path {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 22px;
+        height: 22px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M 10.36 4.27 L 10.73 1.68 L 13.27 1.68 L 13.64 4.27 L 16.30 5.37 L 18.40 3.80 L 20.20 5.60 L 18.63 7.70 L 19.73 10.36 L 22.32 10.73 L 22.32 13.27 L 19.73 13.64 L 18.63 16.30 L 20.20 18.40 L 18.40 20.20 L 16.30 18.63 L 13.64 19.73 L 13.27 22.32 L 10.73 22.32 L 10.36 19.73 L 7.70 18.63 L 5.60 20.20 L 3.80 18.40 L 5.37 16.30 L 4.27 13.64 L 1.68 13.27 L 1.68 10.73 L 4.27 10.36 L 5.37 7.70 L 3.80 5.60 L 5.60 3.80 L 7.70 5.37 Z";
+        fill: Theme.text;
+    }
+    // ثقب الترس
+    Rectangle {
+        x: (parent.width - 8px) / 2;
+        y: (parent.height - 8px) / 2;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: root.bg;
+    }
+}
+
+// مربع اختيار (صح / إلغاء)
+component AppCheck inherits Rectangle {
+    in property <string> label;
+    in-out property <bool> checked: false;
+
+    height: 32px;
+
+    TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.checked = !root.checked; }
+    }
+    Rectangle {
+        x: parent.width - 26px;
+        y: (parent.height - 26px) / 2;
+        width: 26px;
+        height: 26px;
+        border-radius: 6px;
+        border-width: 2px;
+        border-color: root.checked ? Theme.accent : Theme.border;
+        background: root.checked ? Theme.accent : Theme.input-bg;
+        if root.checked : Path {
+            x: 4px;
+            y: 4px;
+            width: 18px;
+            height: 18px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: "M 4 12 L 9 17 L 20 6";
+            stroke: white;
+            stroke-width: 2.5px;
+        }
+    }
+    Text {
+        x: 0px;
+        width: parent.width - 36px;
+        height: parent.height;
+        text: root.label;
+        color: Theme.text;
+        font-size: 15px;
+        horizontal-alignment: TextHorizontalAlignment.right;
+        vertical-alignment: TextVerticalAlignment.center;
+    }
+}
+
+// زر أيقونة (سهم التراجع)
+component IconButton inherits Rectangle {
+    in property <bool> enabled: true;
+    callback clicked();
+
+    width: 42px;
+    height: 36px;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: root.enabled
+        ? (ta.pressed ? Theme.accent-soft.darker(0.1) : (ta.has-hover ? Theme.accent-soft : Theme.surface))
+        : Theme.bg;
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+    // سهم لافّ للخلف (تراجع)
+    Path {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 22px;
+        height: 22px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M 12.5 8 c -2.65 0 -5.05 0.99 -6.9 2.6 L 2 7 v 9 h 9 l -3.62 -3.62 c 1.39 -1.16 3.16 -1.88 5.12 -1.88 c 3.54 0 6.55 2.31 7.6 5.5 l 2.37 -0.78 C 21.08 11.03 17.15 8 12.5 8 z";
+        fill: root.enabled ? Theme.text : Theme.border;
+    }
+}
+
+component ManageBox inherits Rectangle {
+    in property <string> title;
+    in property <[string]> entries;
+    in property <[string]> names; // الأسماء بدون أرقام (للتعديل)
+    in property <bool> click-opens: false;   // للأصناف: الضغطة الواحدة تفتح نافذة تعديل
+    callback row-clicked(int);
+    callback add(string);
+    callback rename(int, string);
+    callback reorder(int, int);   // من موضع إلى موضع
+    callback delete-at(int);      // حذف عنصر (إفلات على السلة)
+
+    // حالة السحب (يقرأها الشاشة الرئيسية لإظهار السلة)
+    out property <bool> dragging: root.drag-from >= 0;
+    out property <bool> over-trash: root.drag-from >= 0 && root.drag-py > root.height;
+
+    property <int> drag-from: -1;
+    property <int> edit-index: -1; // الصف اللي بيتعدّل اسمه
+    property <bool> did-drag: false; // عشان السحب ما يتحسبش ضغطة
+    property <length> drag-cy: 0px;                 // موضع المؤشر داخل محتوى القائمة
+    property <length> scroll-y: 0px;
+    property <length> row-h: 34px;
+    property <length> content-h: root.entries.length * root.row-h;
+    property <length> min-scroll: min(0px, list.height - root.content-h);
+    property <length> eff-scroll: clamp(root.scroll-y, root.min-scroll, 0px);
+    property <length> drag-py: list.y + root.eff-scroll + root.drag-cy; // موضع المؤشر داخل الصندوق
+    property <int> drag-target: clamp(floor(root.drag-cy / root.row-h), 0, max(0, root.entries.length - 1));
+
+    function wheel(dy: length) {
+        root.scroll-y = clamp(root.eff-scroll + dy, root.min-scroll, 0px);
+    }
+
+    background: Theme.surface;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 10px;
+        Text {
+            text: root.title;
+            font-weight: 700;
+            font-size: 18px;
+            color: Theme.text;
+            horizontal-alignment: TextHorizontalAlignment.right;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            AppButton {
+                text: "إضافة";
+                primary: true;
+                clicked => {
+                    root.add(name-in.text);
+                    name-in.text = "";
+                    name-in.focus-input();
+                }
+            }
+            name-in := AppInput {
+                horizontal-stretch: 1;
+                placeholder: "اكتب الاسم";
+                accepted => {
+                    root.add(self.text);
+                    self.text = "";
+                }
+            }
+        }
+
+        list := Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+
+            // لعجلة الماوس في المساحة الفاضية
+            TouchArea {
+                scroll-event(e) => {
+                    root.wheel(e.delta-y);
+                    return EventResult.accept;
+                }
+            }
+
+            for e[i] in root.entries : Rectangle {
+                x: 0px;
+                y: i * root.row-h + root.eff-scroll;
+                width: parent.width - 8px;
+                height: root.row-h;
+                opacity: root.drag-from == i ? 0.35 : 1.0;
+
+                Rectangle {
+                    y: 2px;
+                    height: parent.height - 4px;
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    background: ta.has-hover ? Theme.accent-soft : Theme.row-alt;
+                    Text {
+                        x: 8px;
+                        height: parent.height;
+                        text: "≡";
+                        color: Theme.muted;
+                        font-size: 16px;
+                        vertical-alignment: TextVerticalAlignment.center;
+                    }
+                    Text {
+                        visible: root.edit-index != i;
+                        x: 30px;
+                        width: parent.width - 42px;
+                        height: parent.height;
+                        text: e;
+                        color: Theme.text;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                        vertical-alignment: TextVerticalAlignment.center;
+                        overflow: TextOverflow.elide;
+                    }
+
+                    // تعديل الاسم: Enter يحفظ، Esc أو الضغط خارج الخانة يلغي
+                    if root.edit-index == i : FocusScope {
+                        x: 30px;
+                        y: 1px;
+                        width: parent.width - 42px;
+                        height: parent.height - 2px;
+                        capture-key-pressed(event) => {
+                            if (event.text == Key.Escape) {
+                                root.edit-index = -1;
+                                return EventResult.accept;
+                            }
+                            return EventResult.reject;
+                        }
+                        name-edit := AppInput {
+                            width: parent.width;
+                            height: parent.height;
+                            init => {
+                                self.text = root.names[i];
+                                self.focus-input();
+                                self.select-input();
+                            }
+                            accepted => {
+                                root.rename(i, self.text);
+                                root.edit-index = -1;
+                            }
+                            changed focused => {
+                                if (!self.focused && root.edit-index == i) {
+                                    root.edit-index = -1;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                ta := TouchArea {
+                    enabled: root.edit-index != i;
+                    mouse-cursor: root.drag-from >= 0 ? MouseCursor.grabbing : MouseCursor.grab;
+
+                    double-clicked => {
+                        if (!root.click-opens) {
+                            root.edit-index = i;
+                        }
+                    }
+
+                    clicked => {
+                        if (root.click-opens && !root.did-drag) {
+                            root.row-clicked(i);
+                        }
+                    }
+
+                    pointer-event(ev) => {
+                        if (ev.kind == PointerEventKind.down) {
+                            root.did-drag = false;
+                        }
+                        if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                            if (root.drag-from >= 0) {
+                                if (ev.kind == PointerEventKind.up) {
+                                    if (root.over-trash) {
+                                        root.delete-at(root.drag-from);
+                                    } else if (root.drag-target != root.drag-from) {
+                                        root.reorder(root.drag-from, root.drag-target);
+                                    }
+                                }
+                                root.drag-from = -1;
+                            }
+                        }
+                    }
+
+                    moved => {
+                        if (self.pressed) {
+                            root.drag-cy = i * root.row-h + self.mouse-y;
+                            if (root.drag-from < 0
+                                && abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y) > 8px) {
+                                root.drag-from = i;
+                                root.did-drag = true;
+                            }
+                        }
+                    }
+
+                    scroll-event(e) => {
+                        root.wheel(e.delta-y);
+                        return EventResult.accept;
+                    }
+                }
+            }
+
+            // خط مكان الإفلات
+            if root.drag-from >= 0 && !root.over-trash && root.drag-target != root.drag-from : Rectangle {
+                x: 0px;
+                width: parent.width - 8px;
+                height: 3px;
+                border-radius: 2px;
+                background: Theme.accent;
+                y: (root.drag-target + (root.drag-target > root.drag-from ? 1 : 0)) * root.row-h + root.eff-scroll - 1px;
+            }
+
+            // مؤشر التمرير
+            if root.content-h > list.height : Rectangle {
+                x: parent.width - 5px;
+                width: 4px;
+                border-radius: 2px;
+                background: Theme.border;
+                height: max(24px, list.height * (list.height / root.content-h));
+                y: (-root.eff-scroll / (root.content-h - list.height)) * (list.height - self.height);
+            }
+        }
+    }
+
+    // الشكل الطائر مع المؤشر أثناء السحب
+    if root.drag-from >= 0 : Rectangle {
+        x: list.x + 2px;
+        y: root.drag-py - 15px;
+        width: list.width - 12px;
+        height: 30px;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: root.over-trash ? Theme.danger : Theme.accent;
+        background: root.over-trash ? #f0cfc8 : Theme.accent-soft;
+        opacity: 0.95;
+        Text {
+            x: 10px;
+            width: parent.width - 20px;
+            height: parent.height;
+            text: root.entries[root.drag-from];
+            color: Theme.text;
+            horizontal-alignment: TextHorizontalAlignment.right;
+            vertical-alignment: TextVerticalAlignment.center;
+            overflow: TextOverflow.elide;
+        }
+    }
+}
+
+// =====================================================
+//  النافذة الرئيسية
+// =====================================================
+// وسم واحد (tag): mode 0 = للإضافة، 1 = مضاف (فيه زر ×)، 2 = تبديل (+ / ×) مع تغيّر اللون
+component TagChip inherits Rectangle {
+    in property <string> text;
+    in property <int> mode: 0;
+    in property <bool> on: false;
+    callback clicked();
+
+    height: 34px;
+    border-radius: 17px;
+    border-width: 1px;
+    border-color: Theme.accent;
+    background: (root.mode == 2 && root.on)
+        ? Theme.accent
+        : (root.mode == 1 ? Theme.accent-soft : (tag-ta.has-hover ? Theme.accent-soft : Theme.surface));
+
+    tag-ta := TouchArea {
+        enabled: root.mode != 1;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+    Text {
+        x: root.mode == 0 ? 10px : 34px;
+        width: parent.width - (root.mode == 0 ? 20px : 46px);
+        height: parent.height;
+        text: root.text;
+        color: (root.mode == 2 && root.on) ? white : (root.mode == 0 ? Theme.accent : Theme.text);
+        font-size: 14px;
+        font-weight: root.mode == 0 ? 400 : 600;
+        horizontal-alignment: TextHorizontalAlignment.center;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: TextOverflow.elide;
+    }
+    // علامة × لإزالة الوسم (mode 1)
+    if root.mode == 1 : Rectangle {
+        x: 7px;
+        y: 7px;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: x-ta.has-hover ? Theme.danger : transparent;
+        x-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.clicked(); }
+        }
+        Text {
+            text: "×";
+            color: x-ta.has-hover ? white : Theme.text;
+            font-size: 16px;
+            font-weight: 700;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+    }
+    // علامة + / × على الشمال (mode 2)
+    if root.mode == 2 : Text {
+        x: 10px;
+        width: 20px;
+        height: parent.height;
+        text: root.on ? "×" : "+";
+        color: root.on ? white : Theme.accent;
+        font-size: 18px;
+        font-weight: 700;
+        horizontal-alignment: TextHorizontalAlignment.center;
+        vertical-alignment: TextVerticalAlignment.center;
+    }
+}
+
+// منطقة وسوم بتتوزّع في أسطر (الترتيب والمواضع بيحسبها البرنامج)
+component TagFlow inherits Rectangle {
+    in property <[TagView]> tags;
+    in property <float> h;
+    in property <int> mode: 0;
+    in property <string> empty-text;
+    callback clicked(int);
+    callback area-width(float);
+
+    init => { root.area-width(self.width / 1px); }
+    changed width => { root.area-width(self.width / 1px); }
+
+    if root.tags.length == 0 && root.empty-text != "" : Text {
+        text: root.empty-text;
+        font-size: 13px;
+        color: Theme.muted;
+        horizontal-alignment: TextHorizontalAlignment.right;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: TextOverflow.elide;
+    }
+    Flickable {
+        content-width: self.width;
+        content-height: root.h * 1px;
+        for t in root.tags : TagChip {
+            x: parent.width - t.off * 1px - t.w * 1px;
+            y: t.y * 1px;
+            width: t.w * 1px;
+            text: t.text;
+            mode: root.mode;
+            on: t.on;
+            clicked => { root.clicked(t.id); }
+        }
+    }
+}
+
+// قائمة الحسابات الفرعية: سلة مهملات جنب كل عنصر، سحب وإفلات للترتيب، ودبل كليك للتعديل
+component SubList inherits Rectangle {
+    in property <[string]> entries;
+    callback rename(int, string);
+    callback reorder(int, int);
+    callback delete-at(int);
+
+    property <int> drag-from: -1;
+    property <int> edit-index: -1;
+    property <length> drag-cy: 0px;
+    property <length> scroll-y: 0px;
+    property <length> row-h: 38px;
+    property <length> content-h: root.entries.length * root.row-h;
+    property <length> min-scroll: min(0px, root.height - root.content-h);
+    property <length> eff-scroll: clamp(root.scroll-y, root.min-scroll, 0px);
+    property <int> drag-target: clamp(floor(root.drag-cy / root.row-h), 0, max(0, root.entries.length - 1));
+
+    function wheel(dy: length) {
+        root.scroll-y = clamp(root.eff-scroll + dy, root.min-scroll, 0px);
+    }
+
+    background: Theme.input-bg;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+
+    TouchArea {
+        scroll-event(e) => {
+            root.wheel(e.delta-y);
+            return EventResult.accept;
+        }
+    }
+
+    Text {
+        visible: root.entries.length == 0;
+        text: "لا توجد حسابات فرعية بعد";
+        color: Theme.muted;
+        font-size: 14px;
+        horizontal-alignment: TextHorizontalAlignment.center;
+        vertical-alignment: TextVerticalAlignment.center;
+    }
+
+    for e[i] in root.entries : Rectangle {
+        x: 0px;
+        y: i * root.row-h + root.eff-scroll;
+        width: parent.width - 8px;
+        height: root.row-h;
+        opacity: root.drag-from == i ? 0.35 : 1.0;
+
+        Rectangle {
+            x: 4px;
+            y: 2px;
+            width: parent.width - 8px;
+            height: parent.height - 4px;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: ta.has-hover ? Theme.accent-soft : Theme.row-alt;
+
+            Text {
+                x: parent.width - 28px;
+                width: 20px;
+                height: parent.height;
+                text: "≡";
+                color: Theme.muted;
+                font-size: 16px;
+                horizontal-alignment: TextHorizontalAlignment.center;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+            Text {
+                visible: root.edit-index != i;
+                x: 40px;
+                width: parent.width - 74px;
+                height: parent.height;
+                text: e;
+                color: Theme.text;
+                horizontal-alignment: TextHorizontalAlignment.right;
+                vertical-alignment: TextVerticalAlignment.center;
+                overflow: TextOverflow.elide;
+            }
+
+            if root.edit-index == i : FocusScope {
+                x: 40px;
+                y: 1px;
+                width: parent.width - 74px;
+                height: parent.height - 2px;
+                capture-key-pressed(event) => {
+                    if (event.text == Key.Escape) {
+                        root.edit-index = -1;
+                        return EventResult.accept;
+                    }
+                    return EventResult.reject;
+                }
+                AppInput {
+                    width: parent.width;
+                    height: parent.height;
+                    init => {
+                        self.text = root.entries[i];
+                        self.focus-input();
+                        self.select-input();
+                    }
+                    accepted => {
+                        root.rename(i, self.text);
+                        root.edit-index = -1;
+                    }
+                    changed focused => {
+                        if (!self.focused && root.edit-index == i) {
+                            root.edit-index = -1;
+                        }
+                    }
+                }
+            }
+        }
+
+        ta := TouchArea {
+            x: 40px;
+            width: parent.width - 40px;
+            height: parent.height;
+            enabled: root.edit-index != i;
+            mouse-cursor: root.drag-from >= 0 ? MouseCursor.grabbing : MouseCursor.grab;
+
+            double-clicked => { root.edit-index = i; }
+
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                    if (root.drag-from >= 0) {
+                        if (ev.kind == PointerEventKind.up && root.drag-target != root.drag-from) {
+                            root.reorder(root.drag-from, root.drag-target);
+                        }
+                        root.drag-from = -1;
+                    }
+                }
+            }
+
+            moved => {
+                if (self.pressed) {
+                    root.drag-cy = i * root.row-h + self.mouse-y;
+                    if (root.drag-from < 0
+                        && abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y) > 8px) {
+                        root.drag-from = i;
+                    }
+                }
+            }
+
+            scroll-event(e) => {
+                root.wheel(e.delta-y);
+                return EventResult.accept;
+            }
+        }
+
+        // أيقونة سلة المهملات
+        trash-ta := TouchArea {
+            x: 8px;
+            y: 4px;
+            width: 32px;
+            height: parent.height - 8px;
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.delete-at(i); }
+        }
+        Path {
+            x: 15px;
+            y: (parent.height - 18px) / 2;
+            width: 18px;
+            height: 18px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: "M 6 19 c 0 1.1 0.9 2 2 2 h 8 c 1.1 0 2 -0.9 2 -2 V 7 H 6 v 12 z M 19 4 h -3.5 l -1 -1 h -5 l -1 1 H 5 v 2 h 14 V 4 z";
+            fill: trash-ta.has-hover ? Theme.danger : Theme.muted;
+        }
+    }
+
+
+    // خط مكان الإفلات
+    if root.drag-from >= 0 && root.drag-target != root.drag-from : Rectangle {
+        x: 4px;
+        width: parent.width - 16px;
+        height: 3px;
+        border-radius: 2px;
+        background: Theme.accent;
+        y: (root.drag-target + (root.drag-target > root.drag-from ? 1 : 0)) * root.row-h + root.eff-scroll - 1px;
+    }
+
+    // الشكل الطائر مع المؤشر
+    if root.drag-from >= 0 : Rectangle {
+        x: 4px;
+        y: root.drag-cy + root.eff-scroll - 15px;
+        width: parent.width - 16px;
+        height: 30px;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: Theme.accent;
+        background: Theme.accent-soft;
+        opacity: 0.95;
+        Text {
+            x: 10px;
+            width: parent.width - 20px;
+            height: parent.height;
+            text: root.entries[root.drag-from];
+            color: Theme.text;
+            horizontal-alignment: TextHorizontalAlignment.right;
+            vertical-alignment: TextVerticalAlignment.center;
+            overflow: TextOverflow.elide;
+        }
+    }
+
+    // مؤشر التمرير
+    if root.content-h > root.height : Rectangle {
+        x: parent.width - 5px;
+        width: 4px;
+        border-radius: 2px;
+        background: Theme.border;
+        height: max(24px, root.height * (root.height / root.content-h));
+        y: (-root.eff-scroll / (root.content-h - root.height)) * (root.height - self.height);
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "برنامج المحاسبة";
+    preferred-width: 1180px;
+    preferred-height: 820px;
+    min-width: 960px;
+    min-height: 640px;
+    background: Theme.bg;
+    default-font-size: 15px;
+
+    init => { item-code.focus-input(); }
+
+    // ---- عام ----
+    in-out property <int> tab: 1; // 0 = الأصناف والحسابات، 1 = فاتورة الشراء، 2 = الخزينة، 3 = حركة المخزن، 4 = فاتورة البيع
+    callback switch-kind(int);   // 0 شراء، 1 بيع
+    pure callback format-number(string) -> string;
+    pure callback sanitize(string, int) -> string; // 1 أرقام فقط، 2 تاريخ
+    pure callback format-signed(string) -> string; // مبلغ يقبل السالب
+
+    // ---- المركز المالي (المطابقة) ----
+    in-out property <[ReconRow]> rec-dues-rows;
+    in-out property <[ReconRow]> rec-main-rows;
+    callback rec-toggle(int);
+    callback rec-name(int, int, string);
+    callback rec-amount(int, int, string);
+    callback rec-add(int);
+    callback rec-remove(int, int);
+    callback price-typed();
+
+    // ---- التبويب الأول ----
+    // ---- نافذة تعديل الصنف ----
+    in-out property <bool> item-dlg-open: false;
+    in-out property <string> item-dlg-name;
+    in-out property <bool> item-dlg-service: false;
+    in property <string> item-dlg-error;
+    // ---- نافذة تعديل الحساب والحسابات الفرعية ----
+    in-out property <bool> acc-dlg-open: false;
+    in-out property <int> acc-dlg-page: 0; // 0 = تعديل الحساب، 1 = الحسابات الفرعية
+    in-out property <string> acc-dlg-name;
+    in property <string> acc-dlg-error;
+    in property <[string]> acc-dlg-subs;
+    in property <bool> acc-has-subs: false;
+    // ---- الأشخاص ----
+    in property <[string]> persons-list;
+    in property <[string]> persons-names;
+    callback add-person(string);
+    in-out property <bool> person-dlg-open: false;
+    in-out property <string> person-dlg-name;
+    in-out property <bool> person-dlg-supplier: false;
+    in-out property <bool> person-dlg-customer: false;
+    in-out property <bool> person-dlg-employee: false;
+    in property <string> person-dlg-error;
+    callback open-person-dialog(int);
+    callback save-person(string, bool, bool, bool) -> bool;   // الاسم، مورد، عميل، موظف
+    callback delete-person-dlg() -> bool;
+    // ---- وسوم الحسابات الفرعية في الفاتورة ----
+    in property <[TagView]> inv-tags;
+    in property <float> inv-tags-h;
+    callback inv-tag-click(int);
+    callback inv-tags-width(float);
+    callback open-account-dialog(int);
+    callback save-account(string) -> bool;
+    callback delete-account-dlg() -> bool;
+    callback add-sub(string) -> bool;
+    callback rename-sub(int, string);
+    callback reorder-sub(int, int);
+    callback delete-sub(int);
+
+    callback open-item-dialog(int);
+    callback save-item(string, bool) -> bool;
+    callback delete-item-dlg() -> bool;
+    in property <[string]> items-list;
+    in property <[string]> accounts-list;
+    in property <[string]> treasuries-list;
+    callback add-item(string);
+    callback add-account(string);
+    callback add-treasury(string);
+    in property <[string]> items-names;
+    in property <[string]> accounts-names;
+    in property <[string]> treasuries-names;
+    callback rename-in-list(int, int, string); // النوع، الموضع، الاسم الجديد
+    callback reorder-list(int, int, int);   // النوع، من، إلى
+    callback delete-from-list(int, int);    // النوع، الموضع
+
+    // ---- الفاتورة ----
+    in property <int> invoice-no;
+    in property <bool> inv-editing: false;   // true = وضع التعديل (فاتورة محفوظة)، false = وضع الإدخال (فاتورة جديدة)
+    in property <string> position-text;
+    in-out property <string> date-text;
+    in property <string> treasury-label;
+    in property <string> item-label;
+    in property <string> acc-label;
+    in property <string> total-text;
+    in-out property <string> status;
+    in-out property <string> item-code-text;
+    in-out property <string> acc-code-text;
+    in-out property <string> qty-text;
+    in-out property <string> price-text;
+    in-out property <string> notes-text;
+    in property <[LineView]> lines;
+    in property <int> selected-row: -1;
+
+    callback date-edited(string);
+    callback item-code-edited(string);
+    callback acc-code-edited(string);
+    callback notes-edited(string);
+    callback add-line(string, string);
+    callback select-row(int);
+    in property <bool> can-undo: false;
+    callback undo();
+    callback delete-line();
+    callback delete-invoice();
+    callback save-invoice();
+    callback go(int); // 0 الأولى، 1 السابقة، 2 التالية، 3 الأخيرة
+
+    // ---- نافذة الاختيار (صنف / حساب / خزينة) ----
+    in-out property <bool> picker-open: false;
+    in property <int> picker-kind;
+    in property <string> picker-title;
+    in property <[string]> picker-entries;
+    in property <int> picker-level: 0;             // 0 القائمة الرئيسية، 1 داخل حساب رئيسي (الموردين)
+    in property <[bool]> picker-has-subs;          // لكل عنصر: حساب رئيسي له موردين (يظهر سهم)
+    in property <[string]> picker-sub-entries;
+    callback picker-enter(int);
+    callback picker-back();
+    callback picker-choose-sub(int);
+    callback open-picker(int);
+    callback picker-search(string);
+    callback picker-choose(int);
+
+    // ---- نافذة تعديل الكمية والسعر ----
+    in-out property <bool> edit-open: false;
+    in property <string> edit-title;
+    in-out property <string> edit-qty-text;
+    in-out property <string> edit-price-text;
+    in property <bool> edit-focus-price;
+    in property <string> edit-error;
+    callback open-edit(int, bool);
+    callback apply-edit(string, string) -> bool;
+
+    // ---- نافذة الإعدادات ----
+    in-out property <bool> settings-open: false;
+    in property <string> settings-info;
+    in property <string> settings-error;
+    in property <string> settings-export-dir;
+    in property <string> settings-import-dir;
+    // ---- تهيئة البرنامج (مسح كل البيانات بعد تصدير نسخة) ----
+    in-out property <bool> reset-open: false;
+    in property <bool> reset-names-done: false;
+    in property <bool> reset-db-done: false;
+    callback open-reset();
+    callback reset-app();
+    callback export-names();
+    callback export-db();
+    callback import-names();
+    callback import-db();
+    // ---- تحديث البرنامج ----
+    in property <bool> updating: false;
+    in property <float> update-progress: 0;   // من 0 إلى 1
+    in property <string> update-status;
+    callback update-app();
+
+    // ---- نافذة الإضافة للبنك / التحويل ----
+    in-out property <bool> tf-open: false;
+    in property <string> bank-label;
+    in property <string> tf-from-label;
+    in property <string> tf-to-label;
+    in property <string> tf-error;
+    in-out property <string> add-date-text;
+    in-out property <string> add-amount-text;
+    in-out property <string> add-notes-text;
+    in-out property <string> tf-date-text;
+    in-out property <string> tf-amount-text;
+    in-out property <string> tf-notes-text;
+    in property <bool> add-editing: false;   // حركة إضافة محمّلة: الزر "تحديث" + "حذف"
+    in property <bool> tf-editing: false;    // حركة تحويل محمّلة
+    in property <int> dlg-focus: 0;          // الخانة اللي يتحط فيها المؤشر عند الفتح
+    callback open-transfer();
+    callback open-tx(int, int);              // رقم الحركة، العمود المضغوط
+    callback add-nav(int, string);           // -1 الأقدم، +1 الأحدث (بين الحركات المسجّلة فقط)
+    callback tf-nav(int, string);
+    callback delete-add-tx() -> bool;
+    callback delete-tf-tx() -> bool;
+    callback submit-add(string, string, string) -> bool;      // التاريخ، المبلغ، الملاحظات
+    callback submit-transfer(string, string, string) -> bool;
+
+    // ---- تقرير حركة المخزن ----
+    in property <[StockView]> stock-rows;
+    in property <string> stock-summary;
+    in property <string> stock-info;
+    callback export-stock();
+    in-out property <string> st-from-text;
+    in-out property <string> st-to-text;
+    in-out property <int> st-sel-row: -1;
+    in-out property <int> st-sel-col: -1;
+    callback show-stock(string, string);
+    callback open-stock-item(int);
+
+    // ---- كشف الخزينة ----
+    in property <string> tr-label;
+    in-out property <string> tr-from-text;
+    in-out property <string> tr-to-text;
+    in property <[StmtView]> stmt-rows;
+    in property <string> stmt-summary;
+    in property <string> stmt-info;
+    in-out property <int> stmt-sel-row: -1;
+    in-out property <int> stmt-sel-col: -1;
+    callback show-statement(string, string);
+    callback export-statement();
+    callback goto-invoice(int);
+
+    // ---- التقويم ----
+    in-out property <bool> cal-open: false;
+    in property <string> cal-title;
+    in property <[int]> cal-cells;
+    in property <int> cal-selected;
+    in property <int> cal-today;
+    callback open-calendar(int, string); // 0 تاريخ الفاتورة، 1 من، 2 إلى
+    callback cal-nav(int);
+    callback pick-date(int);
+    callback pick-today();
+
+    property <bool> picker-tree: root.picker-kind == 4 || root.picker-kind == 5;
+    property <bool> any-drag: items-box.dragging || accounts-box.dragging || treasuries-box.dragging || persons-box.dragging;
+    property <bool> trash-hot: items-box.over-trash || accounts-box.over-trash || treasuries-box.over-trash || persons-box.over-trash;
+
+    property <[string]> day-names: ["السبت", "الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة"];
+
+    function do-show() {
+        root.stmt-sel-row = -1;
+        root.stmt-sel-col = -1;
+        root.show-statement(tr-from.text, tr-to.text);
+    }
+
+    function do-show-stock() {
+        root.st-sel-row = -1;
+        root.st-sel-col = -1;
+        root.show-stock(st-from.text, st-to.text);
+    }
+
+    function open-stmt(i: int) {
+        if (i >= 0) {
+            root.goto-invoice(i);
+        }
+    }
+
+    function after-pick() {
+        if (root.picker-kind == 0) {
+            acc-code.focus-input();
+        } else if (root.picker-kind == 6) {
+            qty-in.focus-input();
+        } else if (root.picker-kind == 1) {
+            qty-in.focus-input();
+        } else if (root.picker-kind == 3) {
+            tr-from.focus-input();
+        } else if (root.picker-kind == 2) {
+            item-code.focus-input();
+        }
+    }
+
+    VerticalLayout {
+        // ---------- شريط التبويبات (الأول على اليمين) ----------
+        Rectangle {
+            height: 44px;
+            background: Theme.surface;
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.border;
+            }
+            GearButton {
+                x: 10px;
+                y: (parent.height - self.height) / 2;
+                clicked => { root.settings-open = true; }
+            }
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 4px;
+                alignment: end;
+                TabBtn { text: "المركز المالي"; active: root.tab == 5; clicked => { root.tab = 5; } }
+                TabBtn { text: "حركة المخزن"; active: root.tab == 3; clicked => { root.tab = 3; } }
+                TabBtn { text: "الخزينة"; active: root.tab == 2; clicked => { root.tab = 2; } }
+                TabBtn { text: "فاتورة البيع"; active: root.tab == 4; clicked => { root.switch-kind(1); root.tab = 4; } }
+                TabBtn { text: "فاتورة الشراء"; active: root.tab == 1; clicked => { root.switch-kind(0); root.tab = 1; } }
+                TabBtn { text: "الأصناف والحسابات والخزائن"; active: root.tab == 0; clicked => { root.tab = 0; } }
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+
+            // ================= التبويب الأول =================
+            Rectangle {
+                visible: root.tab == 0;
+
+                // أسفل الصفحة: رسالة الحالة، وتتحول لسلة مهملات أثناء السحب
+                Rectangle {
+                    x: 16px;
+                    y: parent.height - 78px;
+                    width: parent.width - 32px;
+                    height: 62px;
+
+                    Text {
+                        visible: !root.any-drag;
+                        text: root.status != "" ? root.status : "اسحب العنصر لتغيير ترتيبه أو إلى السلة لحذفه  •  اضغط على صنف أو حساب أو شخص لتعديله  •  اضغط مرتين على خزينة لتعديل اسمها";
+                        color: root.status != "" ? Theme.danger : Theme.muted;
+                        font-size: 14px;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                        vertical-alignment: TextVerticalAlignment.center;
+                    }
+
+                    if root.any-drag : Rectangle {
+                        border-radius: 12px;
+                        border-width: 2px;
+                        border-color: root.trash-hot ? Theme.danger : Theme.border;
+                        background: root.trash-hot ? #f3d6cf : #ebe6da;
+
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 14px;
+                            padding: 10px;
+
+                            // رسمة سلة المهملات
+                            Rectangle {
+                                width: 30px;
+                                height: 36px;
+                                Rectangle { x: 10px; y: 0px; width: 10px; height: 6px; border-radius: 2px; background: root.trash-hot ? Theme.danger : Theme.muted; }
+                                Rectangle { x: 0px; y: 4px; width: 30px; height: 5px; border-radius: 2px; background: root.trash-hot ? Theme.danger : Theme.muted; }
+                                Rectangle { x: 3px; y: 11px; width: 24px; height: 25px; border-radius: 3px; background: root.trash-hot ? Theme.danger : Theme.muted; }
+                                Rectangle { x: 9px; y: 16px; width: 2px; height: 15px; background: root.trash-hot ? #f3d6cf : #ebe6da; }
+                                Rectangle { x: 14px; y: 16px; width: 2px; height: 15px; background: root.trash-hot ? #f3d6cf : #ebe6da; }
+                                Rectangle { x: 19px; y: 16px; width: 2px; height: 15px; background: root.trash-hot ? #f3d6cf : #ebe6da; }
+                            }
+                            Text {
+                                text: root.trash-hot ? "اترك العنصر ليتم حذفه نهائيًا" : "اسحب العنصر إلى هنا للحذف";
+                                font-size: 16px;
+                                font-weight: 700;
+                                color: root.trash-hot ? Theme.danger : Theme.muted;
+                                vertical-alignment: TextVerticalAlignment.center;
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: parent.height - 88px;
+                    padding: 16px;
+                    spacing: 16px;
+                    persons-box := ManageBox {
+                        title: "الأشخاص";
+                        entries: root.persons-list;
+                        names: root.persons-names;
+                        click-opens: true;
+                        row-clicked(i) => { root.open-person-dialog(i); root.person-dlg-open = true; }
+                        add(t) => { root.add-person(t); }
+                        reorder(f, t) => { root.reorder-list(3, f, t); }
+                        delete-at(i) => { root.delete-from-list(3, i); }
+                    }
+                    treasuries-box := ManageBox {
+                        title: "الخزائن";
+                        entries: root.treasuries-list;
+                        names: root.treasuries-names;
+                        add(t) => { root.add-treasury(t); }
+                        rename(i, t) => { root.rename-in-list(2, i, t); }
+                        reorder(f, t) => { root.reorder-list(2, f, t); }
+                        delete-at(i) => { root.delete-from-list(2, i); }
+                    }
+                    accounts-box := ManageBox {
+                        title: "الحسابات";
+                        entries: root.accounts-list;
+                        names: root.accounts-names;
+                        click-opens: true;
+                        row-clicked(i) => { root.open-account-dialog(i); root.acc-dlg-page = 0; root.acc-dlg-open = true; }
+                        add(t) => { root.add-account(t); }
+                        rename(i, t) => { root.rename-in-list(1, i, t); }
+                        reorder(f, t) => { root.reorder-list(1, f, t); }
+                        delete-at(i) => { root.delete-from-list(1, i); }
+                    }
+                    items-box := ManageBox {
+                        title: "الأصناف";
+                        entries: root.items-list;
+                        names: root.items-names;
+                        click-opens: true;
+                        row-clicked(i) => { root.open-item-dialog(i); root.item-dlg-open = true; }
+                        add(t) => { root.add-item(t); }
+                        rename(i, t) => { root.rename-in-list(0, i, t); }
+                        reorder(f, t) => { root.reorder-list(0, f, t); }
+                        delete-at(i) => { root.delete-from-list(0, i); }
+                    }
+                }
+            }
+
+            // ================= الخزينة =================
+            VerticalLayout {
+                visible: root.tab == 2;
+                padding: 16px;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    Field {
+                        label: " ";
+                        AppButton {
+                            text: "تصدير إلى Excel";
+                            clicked => { root.export-statement(); }
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Field {
+                        label: " ";
+                        AppButton {
+                            text: "تحويل من خزينة لأخرى";
+                            clicked => { root.open-transfer(); root.tf-open = true; }
+                        }
+                    }
+                    Field {
+                        label: " ";
+                        AppButton {
+                            text: "عرض";
+                            primary: true;
+                            clicked => { root.do-show(); }
+                        }
+                    }
+                    Field {
+                        label: "إلى تاريخ";
+                        HorizontalLayout {
+                            spacing: 6px;
+                            AppButton {
+                                text: "تقويم";
+                                clicked => { root.open-calendar(2, tr-to.text); root.cal-open = true; }
+                            }
+                            tr-to := AppInput {
+                                width: 130px;
+                                align: TextHorizontalAlignment.center;
+                                text <=> root.tr-to-text;
+                                edited(t) => { self.text = root.sanitize(t, 2); }
+                                accepted => { root.do-show(); }
+                            }
+                        }
+                    }
+                    Field {
+                        label: "من تاريخ";
+                        HorizontalLayout {
+                            spacing: 6px;
+                            AppButton {
+                                text: "تقويم";
+                                clicked => { root.open-calendar(1, tr-from.text); root.cal-open = true; }
+                            }
+                            tr-from := AppInput {
+                                width: 130px;
+                                align: TextHorizontalAlignment.center;
+                                text <=> root.tr-from-text;
+                                edited(t) => { self.text = root.sanitize(t, 2); }
+                                accepted => { tr-to.focus-input(); }
+                            }
+                        }
+                    }
+                    Field {
+                        label: "الخزينة";
+                        PickerBox {
+                            width: 230px;
+                            text: root.tr-label;
+                            placeholder: "اختر الخزينة";
+                            clicked => { root.open-picker(3); root.picker-open = true; }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: Theme.surface;
+                    border-radius: 10px;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    VerticalLayout {
+                        padding: 6px;
+                        spacing: 4px;
+
+                        Rectangle {
+                            height: 34px;
+                            background: Theme.header;
+                            border-radius: 6px;
+                            HorizontalLayout {
+                                padding: 4px;
+                                spacing: 4px;
+                                Cell { horizontal-stretch: 1; text: "ملاحظات"; strong: true; align: TextHorizontalAlignment.right; }
+                                Cell { horizontal-stretch: 1; text: "الحساب"; strong: true; align: TextHorizontalAlignment.right; }
+                                Cell { width: 140px; text: "الرصيد"; strong: true; }
+                                Cell { width: 130px; text: "منصرف"; strong: true; }
+                                Cell { width: 130px; text: "وارد"; strong: true; }
+                                Cell { width: 110px; text: "التاريخ"; strong: true; }
+                                Cell { width: 200px; text: "الحركة"; strong: true; align: TextHorizontalAlignment.right; }
+                                Cell { width: 70px; text: "مسلسل"; strong: true; }
+                            }
+                        }
+
+                        ListView {
+                            vertical-stretch: 1;
+                            for r[i] in root.stmt-rows : Rectangle {
+                                height: 38px;
+                                border-radius: 6px;
+                                background: i == root.stmt-sel-row ? Theme.row-sel : (i == 0 ? Theme.accent-soft : (mod(i, 2) == 1 ? Theme.surface : Theme.row-alt));
+                                HorizontalLayout {
+                                    padding: 4px;
+                                    spacing: 4px;
+                                    Cell { cell-selected: i == root.stmt-sel-row && root.stmt-sel-col == 0; clicked => { root.stmt-sel-row = i; root.stmt-sel-col = 0; } horizontal-stretch: 1; text: r.notes; align: TextHorizontalAlignment.right; double-clicked => { root.open-stmt(r.inv); if (r.tx >= 0) { root.open-tx(r.tx, 0); root.tf-open = true; } } }
+                                    Cell { cell-selected: i == root.stmt-sel-row && root.stmt-sel-col == 1; clicked => { root.stmt-sel-row = i; root.stmt-sel-col = 1; } horizontal-stretch: 1; text: r.account; align: TextHorizontalAlignment.right; double-clicked => { root.open-stmt(r.inv); if (r.tx >= 0) { root.open-tx(r.tx, 1); root.tf-open = true; } } }
+                                    Cell { cell-selected: i == root.stmt-sel-row && root.stmt-sel-col == 2; clicked => { root.stmt-sel-row = i; root.stmt-sel-col = 2; } width: 140px; text: r.balance; strong: true; double-clicked => { root.open-stmt(r.inv); if (r.tx >= 0) { root.open-tx(r.tx, 2); root.tf-open = true; } } }
+                                    Cell { cell-selected: i == root.stmt-sel-row && root.stmt-sel-col == 3; clicked => { root.stmt-sel-row = i; root.stmt-sel-col = 3; } width: 130px; text: r.outgo; double-clicked => { root.open-stmt(r.inv); if (r.tx >= 0) { root.open-tx(r.tx, 3); root.tf-open = true; } } }
+                                    Cell { cell-selected: i == root.stmt-sel-row && root.stmt-sel-col == 4; clicked => { root.stmt-sel-row = i; root.stmt-sel-col = 4; } width: 130px; text: r.income; strong: i == 0; double-clicked => { root.open-stmt(r.inv); if (r.tx >= 0) { root.open-tx(r.tx, 4); root.tf-open = true; } } }
+                                    Cell { cell-selected: i == root.stmt-sel-row && root.stmt-sel-col == 5; clicked => { root.stmt-sel-row = i; root.stmt-sel-col = 5; } width: 110px; text: r.date; double-clicked => { root.open-stmt(r.inv); if (r.tx >= 0) { root.open-tx(r.tx, 5); root.tf-open = true; } } }
+                                    Cell { cell-selected: i == root.stmt-sel-row && root.stmt-sel-col == 6; clicked => { root.stmt-sel-row = i; root.stmt-sel-col = 6; } width: 200px; text: r.movement; strong: i == 0; align: TextHorizontalAlignment.right; double-clicked => { root.open-stmt(r.inv); if (r.tx >= 0) { root.open-tx(r.tx, 6); root.tf-open = true; } } }
+                                    Cell { cell-selected: i == root.stmt-sel-row && root.stmt-sel-col == 7; clicked => { root.stmt-sel-row = i; root.stmt-sel-col = 7; } width: 70px; text: r.serial; double-clicked => { root.open-stmt(r.inv); if (r.tx >= 0) { root.open-tx(r.tx, 7); root.tf-open = true; } } }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: root.stmt-summary;
+                        font-size: 16px;
+                        font-weight: 700;
+                        color: Theme.accent;
+                        vertical-alignment: TextVerticalAlignment.center;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.status != "" ? root.status : (root.stmt-info != "" ? root.stmt-info : "اضغط مرتين على فاتورة لفتحها أو على حركة إضافة/تحويل لتعديلها");
+                        color: root.status != "" ? Theme.danger : Theme.muted;
+                        font-size: 13px;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                        vertical-alignment: TextVerticalAlignment.center;
+                        overflow: TextOverflow.elide;
+                    }
+                }
+            }
+
+            // ================= حركة المخزن =================
+            VerticalLayout {
+                visible: root.tab == 3;
+                padding: 16px;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    Field {
+                        label: " ";
+                        AppButton {
+                            text: "تصدير إلى Excel";
+                            clicked => { root.export-stock(); }
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Field {
+                        label: " ";
+                        AppButton {
+                            text: "عرض التقرير";
+                            primary: true;
+                            clicked => { root.do-show-stock(); }
+                        }
+                    }
+                    Field {
+                        label: "إلى تاريخ";
+                        HorizontalLayout {
+                            spacing: 6px;
+                            AppButton {
+                                text: "تقويم";
+                                clicked => { root.open-calendar(6, st-to.text); root.cal-open = true; }
+                            }
+                            st-to := AppInput {
+                                width: 130px;
+                                align: TextHorizontalAlignment.center;
+                                text <=> root.st-to-text;
+                                edited(t) => { self.text = root.sanitize(t, 2); }
+                                accepted => { root.do-show-stock(); }
+                            }
+                        }
+                    }
+                    Field {
+                        label: "من تاريخ";
+                        HorizontalLayout {
+                            spacing: 6px;
+                            AppButton {
+                                text: "تقويم";
+                                clicked => { root.open-calendar(5, st-from.text); root.cal-open = true; }
+                            }
+                            st-from := AppInput {
+                                width: 130px;
+                                align: TextHorizontalAlignment.center;
+                                text <=> root.st-from-text;
+                                edited(t) => { self.text = root.sanitize(t, 2); }
+                                accepted => { st-to.focus-input(); }
+                            }
+                        }
+                    }
+                    Field {
+                        label: "المخزن";
+                        PickerBox {
+                            width: 200px;
+                            disabled: true;
+                            text: "الرئيس";
+                        }
+                    }
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: Theme.surface;
+                    border-radius: 10px;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    VerticalLayout {
+                        padding: 6px;
+                        spacing: 4px;
+
+                        Rectangle {
+                            height: 34px;
+                            background: Theme.header;
+                            border-radius: 6px;
+                            HorizontalLayout {
+                                padding: 4px;
+                                spacing: 4px;
+                                Cell { width: 130px; text: "الرصيد"; strong: true; }
+                                Cell { width: 120px; text: "شراء"; strong: true; }
+                                Cell { width: 120px; text: "بيع"; strong: true; }
+                                Cell { width: 130px; text: "رصيد سابق"; strong: true; }
+                                Cell { horizontal-stretch: 1; text: "اسم الصنف"; strong: true; align: TextHorizontalAlignment.right; }
+                                Cell { width: 90px; text: "رقم الصنف"; strong: true; }
+                            }
+                        }
+
+                        ListView {
+                            vertical-stretch: 1;
+                            for r[i] in root.stock-rows : Rectangle {
+                                height: 38px;
+                                border-radius: 6px;
+                                background: i == root.st-sel-row ? Theme.row-sel : (mod(i, 2) == 0 ? Theme.surface : Theme.row-alt);
+                                HorizontalLayout {
+                                    padding: 4px;
+                                    spacing: 4px;
+                                    Cell { cell-selected: i == root.st-sel-row && root.st-sel-col == 0; clicked => { root.st-sel-row = i; root.st-sel-col = 0; } double-clicked => { root.open-stock-item(r.uid); root.tab = 2; } width: 130px; text: r.balance; strong: true; }
+                                    Cell { cell-selected: i == root.st-sel-row && root.st-sel-col == 1; clicked => { root.st-sel-row = i; root.st-sel-col = 1; } double-clicked => { root.open-stock-item(r.uid); root.tab = 2; } width: 120px; text: r.purchases; }
+                                    Cell { cell-selected: i == root.st-sel-row && root.st-sel-col == 2; clicked => { root.st-sel-row = i; root.st-sel-col = 2; } double-clicked => { root.open-stock-item(r.uid); root.tab = 2; } width: 120px; text: r.sales; }
+                                    Cell { cell-selected: i == root.st-sel-row && root.st-sel-col == 3; clicked => { root.st-sel-row = i; root.st-sel-col = 3; } double-clicked => { root.open-stock-item(r.uid); root.tab = 2; } width: 130px; text: r.opening; }
+                                    Cell { cell-selected: i == root.st-sel-row && root.st-sel-col == 4; clicked => { root.st-sel-row = i; root.st-sel-col = 4; } double-clicked => { root.open-stock-item(r.uid); root.tab = 2; } horizontal-stretch: 1; text: r.name; align: TextHorizontalAlignment.right; }
+                                    Cell { cell-selected: i == root.st-sel-row && root.st-sel-col == 5; clicked => { root.st-sel-row = i; root.st-sel-col = 5; } double-clicked => { root.open-stock-item(r.uid); root.tab = 2; } width: 90px; text: r.code; }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: root.stock-summary;
+                        font-size: 16px;
+                        font-weight: 700;
+                        color: Theme.accent;
+                        vertical-alignment: TextVerticalAlignment.center;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.status != "" ? root.status : (root.stock-info != "" ? root.stock-info : "اضغط مرتين على أي صنف لعرض فواتيره في تبويب الخزينة");
+                        color: root.status != "" ? Theme.danger : Theme.muted;
+                        font-size: 13px;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                        vertical-alignment: TextVerticalAlignment.center;
+                    }
+                }
+            }
+
+            // ================= المركز المالي =================
+            VerticalLayout {
+                visible: root.tab == 5;
+                padding: 16px;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    vertical-stretch: 1;
+                    spacing: 12px;
+                    ReconList {
+                        horizontal-stretch: 1;
+                        title: "إجمالي المستحقات";
+                        rows: root.rec-dues-rows;
+                        toggled(i) => { root.rec-toggle(i); }
+                        name-edited(g, i, t) => { root.rec-name(g, i, t); }
+                        amount-edited(g, i, t) => { root.rec-amount(g, i, t); }
+                        add(g) => { root.rec-add(g); }
+                        remove(g, i) => { root.rec-remove(g, i); }
+                        format-signed(t) => { return root.format-signed(t); }
+                    }
+                    ReconList {
+                        horizontal-stretch: 1;
+                        title: "المطابقة";
+                        rows: root.rec-main-rows;
+                        toggled(i) => { root.rec-toggle(i); }
+                        name-edited(g, i, t) => { root.rec-name(g, i, t); }
+                        amount-edited(g, i, t) => { root.rec-amount(g, i, t); }
+                        add(g) => { root.rec-add(g); }
+                        remove(g, i) => { root.rec-remove(g, i); }
+                        format-signed(t) => { return root.format-signed(t); }
+                    }
+                }
+            }
+
+            // ================= فاتورة الشراء =================
+            FocusScope {
+                visible: root.tab == 1 || root.tab == 4;
+
+                // Shift+Enter من أي خانة ينقلك للملاحظات
+                capture-key-pressed(event) => {
+                    if (event.text == Key.Return && event.modifiers.shift) {
+                        notes-in.focus-input();
+                        return EventResult.accept;
+                    }
+                    return EventResult.reject;
+                }
+
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 12px;
+
+                    // ---- تنبيه الوضع: إدخال فاتورة جديدة / تعديل فاتورة محفوظة ----
+                    Rectangle {
+                        height: 34px;
+                        border-radius: Theme.radius;
+                        background: root.inv-editing ? #fbe9d0 : Theme.accent-soft;
+                        border-width: 1px;
+                        border-color: root.inv-editing ? #d9a35b : Theme.accent;
+                        Text {
+                            text: root.inv-editing ? "وضع التعديل" : "وضع الإدخال";
+                            color: root.inv-editing ? #8a5a12 : Theme.accent;
+                            font-size: 15px;
+                            font-weight: 700;
+                            horizontal-alignment: TextHorizontalAlignment.center;
+                            vertical-alignment: TextVerticalAlignment.center;
+                        }
+                    }
+
+                    // ---- الصف 1: الرقم والتاريخ والخزينة والتنقل ----
+                    HorizontalLayout {
+                        spacing: 10px;
+                        AppButton { text: "الأخيرة"; clicked => { root.go(3); } }
+                        AppButton { text: "التالية"; clicked => { root.go(2); } }
+                        AppButton { text: "السابقة"; clicked => { root.go(1); } }
+                        AppButton { text: "الأولى"; clicked => { root.go(0); } }
+                        Text {
+                            text: root.position-text;
+                            color: Theme.muted;
+                            vertical-alignment: TextVerticalAlignment.center;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        Field {
+                            label: "الخزينة";
+                            PickerBox {
+                                width: 190px;
+                                text: root.treasury-label;
+                                placeholder: "اختر الخزينة";
+                                clicked => { root.open-picker(2); root.picker-open = true; }
+                            }
+                        }
+                        Field {
+                            label: "التاريخ";
+                            HorizontalLayout {
+                                spacing: 6px;
+                                AppButton {
+                                    text: "تقويم";
+                                    clicked => { root.open-calendar(0, root.date-text); root.cal-open = true; }
+                                }
+                                date-in := AppInput {
+                                    width: 130px;
+                                    align: TextHorizontalAlignment.center;
+                                    text <=> root.date-text;
+                                    edited(t) => { self.text = root.sanitize(t, 2); root.date-edited(self.text); }
+                                    accepted => { item-code.focus-input(); }
+                                }
+                            }
+                        }
+                        Field {
+                            label: root.tab == 4 ? "رقم فاتورة البيع" : "رقم فاتورة الشراء";
+                            Text {
+                                text: "\{root.invoice-no}";
+                                font-size: 26px;
+                                font-weight: 700;
+                                color: Theme.accent;
+                                horizontal-alignment: TextHorizontalAlignment.right;
+                            }
+                        }
+                    }
+
+                    // ---- الصف 2: الصنف والحساب ----
+                    HorizontalLayout {
+                        spacing: 10px;
+                        // الحسابات الفرعية (أشخاص وعادية) كوسوم: الاختيار بيغيّر اللون و+ ← ×
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            min-height: 52px;
+                            preferred-height: min(max(root.inv-tags-h * 1px + 18px, 52px), 112px);
+                            clip: true;
+                            TagFlow {
+                                x: 0px;
+                                y: 18px;
+                                width: parent.width;
+                                height: parent.height - 18px;
+                                mode: 2;
+                                tags: root.inv-tags;
+                                h: root.inv-tags-h;
+                                clicked(i) => { root.inv-tag-click(i); }
+                                area-width(w) => { root.inv-tags-width(w); }
+                            }
+                        }
+                        Field {
+                            label: "اسم الحساب";
+                            HorizontalLayout {
+                                spacing: 6px;
+                                PickerBox {
+                                    width: 230px;
+                                    text: root.acc-label;
+                                    placeholder: "اختر الحساب";
+                                    clicked => { root.open-picker(1); root.picker-open = true; }
+                                }
+                            }
+                        }
+                        Field {
+                            label: "رقم الحساب";
+                            acc-code := AppInput {
+                                width: 90px;
+                                align: TextHorizontalAlignment.center;
+                                text <=> root.acc-code-text;
+                                edited(t) => { self.text = root.sanitize(t, 1); root.acc-code-edited(self.text); }
+                                accepted => { qty-in.focus-input(); }
+                            }
+                        }
+                        Rectangle { width: 16px; }
+                        Field {
+                            label: "اسم الصنف";
+                            PickerBox {
+                                width: 270px;
+                                text: root.item-label;
+                                placeholder: "اختر الصنف";
+                                clicked => { root.open-picker(0); root.picker-open = true; }
+                            }
+                        }
+                        Field {
+                            label: "رقم الصنف";
+                            item-code := AppInput {
+                                width: 90px;
+                                align: TextHorizontalAlignment.center;
+                                text <=> root.item-code-text;
+                                edited(t) => { self.text = root.sanitize(t, 1); root.item-code-edited(self.text); }
+                                accepted => { acc-code.focus-input(); }
+                            }
+                        }
+                    }
+
+                    // ---- الصف 3: الكمية والسعر وزر الإضافة ----
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Rectangle { horizontal-stretch: 1; }
+                        Field {
+                            label: " ";
+                            AppButton {
+                                text: "إضافة الصنف";
+                                primary: true;
+                                clicked => {
+                                    root.add-line(qty-in.text, price-in.text);
+                                    item-code.focus-input();
+                                }
+                            }
+                        }
+                        Field {
+                            label: root.tab == 4 ? "سعر البيع" : "سعر الشراء";
+                            price-in := AppInput {
+                                width: 150px;
+                                align: TextHorizontalAlignment.center;
+                                text <=> root.price-text;
+                                edited(t) => { self.text = root.format-number(t); self.end-cursor(); root.price-typed(); }
+                                accepted => {
+                                    root.add-line(qty-in.text, price-in.text);
+                                    item-code.focus-input();
+                                }
+                            }
+                        }
+                        Field {
+                            label: "الكمية";
+                            qty-in := AppInput {
+                                width: 150px;
+                                align: TextHorizontalAlignment.center;
+                                text <=> root.qty-text;
+                                edited(t) => { self.text = root.format-number(t); self.end-cursor(); }
+                                accepted => { price-in.focus-input(); }
+                            }
+                        }
+                    }
+
+                    // ---- جدول الأصناف ----
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: Theme.surface;
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        VerticalLayout {
+                            padding: 6px;
+                            spacing: 4px;
+
+                            Rectangle {
+                                height: 34px;
+                                background: Theme.header;
+                                border-radius: 6px;
+                                HorizontalLayout {
+                                    padding: 4px;
+                                    spacing: 4px;
+                                    Cell { width: 100px; text: "المتاح"; strong: true; }
+                                    Cell { width: 130px; text: "الإجمالي"; strong: true; }
+                                    Cell { width: 120px; text: "السعر"; strong: true; }
+                                    Cell { width: 110px; text: "الكمية"; strong: true; }
+                                    Cell { horizontal-stretch: 1; text: "اسم الصنف"; strong: true; align: TextHorizontalAlignment.right; }
+                                    Cell { width: 90px; text: "رقم الصنف"; strong: true; }
+                                }
+                            }
+
+                            ListView {
+                                vertical-stretch: 1;
+                                for line[i] in root.lines : Rectangle {
+                                    height: 38px;
+                                    background: i == root.selected-row
+                                        ? Theme.accent-soft
+                                        : (mod(i, 2) == 0 ? Theme.surface : Theme.row-alt);
+                                    border-radius: 6px;
+                                    HorizontalLayout {
+                                        padding: 4px;
+                                        spacing: 4px;
+                                        Cell { width: 100px; text: line.stock; clicked => { root.select-row(i); } }
+                                        Cell { width: 130px; text: line.total; strong: true; clicked => { root.select-row(i); } }
+                                        Cell {
+                                            width: 120px;
+                                            text: line.price;
+                                            editable: true;
+                                            clicked => { root.open-edit(i, true); root.edit-open = true; }
+                                        }
+                                        Cell {
+                                            width: 110px;
+                                            text: line.qty;
+                                            editable: true;
+                                            clicked => { root.open-edit(i, false); root.edit-open = true; }
+                                        }
+                                        Cell {
+                                            horizontal-stretch: 1;
+                                            text: line.name;
+                                            align: TextHorizontalAlignment.right;
+                                            clicked => { root.select-row(i); }
+                                        }
+                                        Cell { width: 90px; text: line.code; clicked => { root.select-row(i); } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ---- الإجمالي وأزرار الصنف/الفاتورة ----
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Text {
+                            text: "الإجمالي: \{root.total-text}";
+                            font-size: 20px;
+                            font-weight: 700;
+                            color: Theme.accent;
+                            vertical-alignment: TextVerticalAlignment.center;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        IconButton { enabled: root.can-undo; clicked => { root.undo(); } }
+                        AppButton { text: "حذف الصنف"; danger: true; clicked => { root.delete-line(); } }
+                        AppButton {
+                            text: "تعديل الصنف";
+                            clicked => {
+                                root.open-edit(root.selected-row, false);
+                                if (root.selected-row >= 0) { root.edit-open = true; }
+                            }
+                        }
+                    }
+
+                    // ---- الملاحظات فوق زر الحفظ ----
+                    Field {
+                        label: "ملاحظات";
+                        notes-in := AppInput {
+                            placeholder: "ملاحظات الفاتورة";
+                            text <=> root.notes-text;
+                            edited(t) => { root.notes-edited(t); }
+                            accepted => {
+                                root.save-invoice();
+                                item-code.focus-input();
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        AppButton {
+                            text: "حفظ الفاتورة";
+                            primary: true;
+                            clicked => {
+                                root.save-invoice();
+                                item-code.focus-input();
+                            }
+                        }
+                        AppButton { text: "حذف الفاتورة"; danger: true; clicked => { root.delete-invoice(); } }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.status != "" ? root.status : "Shift+Enter ← الملاحظات، ثم Enter ← حفظ الفاتورة";
+                            color: root.status != "" ? Theme.danger : Theme.muted;
+                            font-size: 13px;
+                            horizontal-alignment: TextHorizontalAlignment.right;
+                            vertical-alignment: TextVerticalAlignment.center;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =====================================================
+    //  نافذة الإعدادات: تصدير / استيراد
+    // =====================================================
+    if root.settings-open : Rectangle {
+        background: #00000055;
+        TouchArea { clicked => { root.settings-open = false; } }
+
+        Rectangle {
+            width: min(parent.width - 40px, 560px);
+            height: min(parent.height - 30px, 650px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.surface;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            TouchArea { }
+
+            FocusScope {
+                capture-key-pressed(event) => {
+                    if (event.text == Key.Escape) {
+                        root.settings-open = false;
+                        return EventResult.accept;
+                    }
+                    return EventResult.reject;
+                }
+
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+
+                    Text {
+                        text: "الإعدادات";
+                        font-size: 20px;
+                        font-weight: 700;
+                        color: Theme.text;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                    }
+
+                    Text {
+                        text: "تصدير";
+                        font-size: 15px;
+                        font-weight: 700;
+                        color: Theme.accent;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        AppButton { horizontal-stretch: 1; text: "تصدير قاعدة البيانات (SQLite)"; clicked => { root.export-db(); } }
+                        AppButton { horizontal-stretch: 1; text: "تصدير الأسماء (JSON)"; clicked => { root.export-names(); } }
+                    }
+                    Text {
+                        text: "الأسماء = الأصناف والحسابات (بفروعها) والخزائن";
+                        font-size: 12px;
+                        color: Theme.muted;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                    }
+
+                    Rectangle { height: 1px; background: Theme.border; }
+
+                    Text {
+                        text: "استيراد";
+                        font-size: 15px;
+                        font-weight: 700;
+                        color: Theme.accent;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        AppButton { horizontal-stretch: 1; text: "استيراد قاعدة البيانات (SQLite)"; clicked => { root.import-db(); } }
+                        AppButton { horizontal-stretch: 1; text: "استيراد الأسماء (JSON)"; clicked => { root.import-names(); } }
+                    }
+                    Text {
+                        text: "استيراد الأسماء يضيف الناقص فقط  •  استيراد القاعدة يستبدل كل البيانات الحالية (بعد تأكيد)";
+                        font-size: 12px;
+                        color: Theme.muted;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                        wrap: TextWrap.word-wrap;
+                    }
+
+                    Rectangle { height: 1px; background: Theme.border; }
+
+                    Text {
+                        text: "تحديث البرنامج";
+                        font-size: 15px;
+                        font-weight: 700;
+                        color: Theme.accent;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        AppButton { horizontal-stretch: 1; text: "اختيار ملف"; clicked => { root.update-app(); } }
+                    }
+                    Text {
+                        text: "اختر ملفات متعددة أو ملفًا مضغوطًا يحتوي نفس الملفات، وبعد التأكيد يُحدّث البرنامج نفسه ويُعاد تشغيله (يلزم وجود Rust على الجهاز)";
+                        font-size: 12px;
+                        color: Theme.muted;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                        wrap: TextWrap.word-wrap;
+                    }
+
+                    Rectangle { height: 1px; background: Theme.border; }
+
+                    Text {
+                        text: "تهيئة البرنامج";
+                        font-size: 15px;
+                        font-weight: 700;
+                        color: Theme.danger;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        AppButton { horizontal-stretch: 1; text: "تهيئة"; danger: true; clicked => { root.open-reset(); root.reset-open = true; } }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+
+                    Text {
+                        text: root.settings-error != "" ? root.settings-error : root.settings-info;
+                        color: root.settings-error != "" ? Theme.danger : Theme.accent;
+                        font-size: 13px;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                        wrap: TextWrap.word-wrap;
+                    }
+                    Text {
+                        text: "مجلد التصدير: " + (root.settings-export-dir != "" ? root.settings-export-dir : "لم يُحدد بعد");
+                        color: Theme.muted;
+                        font-size: 12px;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                        overflow: TextOverflow.elide;
+                    }
+                    Text {
+                        text: "مجلد الاستيراد: " + (root.settings-import-dir != "" ? root.settings-import-dir : "لم يُحدد بعد");
+                        color: Theme.muted;
+                        font-size: 12px;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                        overflow: TextOverflow.elide;
+                    }
+                    HorizontalLayout {
+                        AppButton { text: "إغلاق"; clicked => { root.settings-open = false; } }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                }
+            }
+        }
+    }
+
+    // =====================================================
+    //  نافذة تعديل صنف: الاسم / حذف / خدمة بدون كمية
+    // =====================================================
+    // =====================================================
+    //  نافذة تعديل الحساب + الحسابات الفرعية (بأنيميشن انزلاق بين الصفحتين)
+    // =====================================================
+    // =====================================================
+    //  نافذة التهيئة: تصدير نسخة ثم مسح كل البيانات
+    // =====================================================
+    if root.reset-open : Rectangle {
+        background: #00000077;
+        TouchArea { clicked => { root.reset-open = false; } }
+
+        Rectangle {
+            width: min(parent.width - 40px, 520px);
+            height: 400px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.surface;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.danger;
+
+            TouchArea { }
+
+            FocusScope {
+                capture-key-pressed(event) => {
+                    if (event.text == Key.Escape) {
+                        root.reset-open = false;
+                        return EventResult.accept;
+                    }
+                    return EventResult.reject;
+                }
+
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+
+                    Text {
+                        text: "تهيئة البرنامج";
+                        font-size: 20px;
+                        font-weight: 700;
+                        color: Theme.danger;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                    }
+                    Text {
+                        text: "سيتم مسح كل الأصناف والحسابات والخزائن والفواتير والحركات والبدء من جديد. صدّر الملفين التاليين أولاً للاحتفاظ بنسخة من بياناتك.";
+                        font-size: 13px;
+                        color: Theme.text;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                        wrap: TextWrap.word-wrap;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.reset-names-done ? "✔ تم التصدير" : "لم يُصدَّر بعد";
+                            color: root.reset-names-done ? Theme.accent : Theme.muted;
+                            font-size: 13px;
+                            vertical-alignment: TextVerticalAlignment.center;
+                        }
+                        AppButton { text: "1) تصدير الأسماء (JSON)"; clicked => { root.export-names(); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.reset-db-done ? "✔ تم التصدير" : "لم يُصدَّر بعد";
+                            color: root.reset-db-done ? Theme.accent : Theme.muted;
+                            font-size: 13px;
+                            vertical-alignment: TextVerticalAlignment.center;
+                        }
+                        AppButton { text: "2) تصدير قاعدة البيانات (DB)"; clicked => { root.export-db(); } }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+
+                    Text {
+                        text: root.settings-error != "" ? root.settings-error : root.settings-info;
+                        color: root.settings-error != "" ? Theme.danger : Theme.accent;
+                        font-size: 13px;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                        wrap: TextWrap.word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        AppButton {
+                            text: "مسح كل البيانات والبدء من جديد";
+                            danger: true;
+                            enabled: root.reset-names-done && root.reset-db-done;
+                            clicked => { root.reset-app(); }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        AppButton { text: "إلغاء"; clicked => { root.reset-open = false; } }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.acc-dlg-open : Rectangle {
+        background: #00000055;
+        init => {
+            acc-name-in.focus-input();
+            acc-name-in.select-input();
+        }
+        TouchArea { clicked => { root.acc-dlg-open = false; } }
+
+        acc-card := Rectangle {
+            width: 500px;
+            height: 600px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.surface;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.border;
+            clip: true;
+
+            property <float> p: root.acc-dlg-page == 1 ? 1.0 : 0.0;
+            animate p { duration: 300ms; easing: ease-in-out; }
+
+            TouchArea { }
+
+            FocusScope {
+                capture-key-pressed(event) => {
+                    if (event.text == Key.Escape) {
+                        root.acc-dlg-open = false;
+                        return EventResult.accept;
+                    }
+                    return EventResult.reject;
+                }
+
+                // ---------- الصفحة 0: تعديل الحساب ----------
+                Rectangle {
+                    x: acc-card.p * acc-card.width;
+                    width: acc-card.width;
+                    height: acc-card.height;
+
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 12px;
+                        Text {
+                            text: "بيانات الحساب";
+                            font-size: 18px;
+                            font-weight: 700;
+                            color: Theme.text;
+                            horizontal-alignment: TextHorizontalAlignment.right;
+                        }
+                        Field {
+                            label: "اسم الحساب";
+                            acc-name-in := AppInput {
+                                text <=> root.acc-dlg-name;
+                                accepted => {
+                                    if (root.save-account(self.text)) {
+                                        root.acc-dlg-open = false;
+                                    }
+                                }
+                            }
+                        }
+                        Text {
+                            text: "عدد الحسابات الفرعية: \{root.acc-dlg-subs.length}";
+                            font-size: 13px;
+                            color: Theme.muted;
+                            horizontal-alignment: TextHorizontalAlignment.right;
+                        }
+                        AppButton {
+                            text: "إضافة حساب فرعي";
+                            primary: true;
+                            clicked => {
+                                root.acc-dlg-page = 1;
+                                sub-in.focus-input();
+                            }
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                        Text {
+                            text: root.acc-dlg-page == 0 ? root.acc-dlg-error : "";
+                            color: Theme.danger;
+                            font-size: 13px;
+                            horizontal-alignment: TextHorizontalAlignment.right;
+                            vertical-alignment: TextVerticalAlignment.center;
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            AppButton {
+                                text: "حذف الحساب";
+                                danger: true;
+                                clicked => {
+                                    if (root.delete-account-dlg()) {
+                                        root.acc-dlg-open = false;
+                                    }
+                                }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            AppButton { text: "إلغاء"; clicked => { root.acc-dlg-open = false; } }
+                            AppButton {
+                                text: "حفظ";
+                                primary: true;
+                                clicked => {
+                                    if (root.save-account(acc-name-in.text)) {
+                                        root.acc-dlg-open = false;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---------- الصفحة 1: الحسابات الفرعية ----------
+                Rectangle {
+                    x: (acc-card.p - 1) * acc-card.width;
+                    width: acc-card.width;
+                    height: acc-card.height;
+
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 10px;
+                        Text {
+                            text: "الحسابات الفرعية: \{root.acc-dlg-name}";
+                            font-size: 18px;
+                            font-weight: 700;
+                            color: Theme.text;
+                            horizontal-alignment: TextHorizontalAlignment.right;
+                            overflow: TextOverflow.elide;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            AppButton {
+                                text: "إضافة";
+                                primary: true;
+                                clicked => {
+                                    if (root.add-sub(sub-in.text)) {
+                                        sub-in.text = "";
+                                    }
+                                    sub-in.focus-input();
+                                }
+                            }
+                            sub-in := AppInput {
+                                horizontal-stretch: 1;
+                                placeholder: "اسم الحساب الفرعي";
+                                accepted => {
+                                    if (root.add-sub(self.text)) {
+                                        self.text = "";
+                                    }
+                                }
+                            }
+                        }
+                        SubList {
+                            vertical-stretch: 1;
+                            entries: root.acc-dlg-subs;
+                            rename(i, t) => { root.rename-sub(i, t); }
+                            reorder(f, t) => { root.reorder-sub(f, t); }
+                            delete-at(i) => { root.delete-sub(i); }
+                        }
+                        Text {
+                            text: root.acc-dlg-page == 1 && root.acc-dlg-error != "" ? root.acc-dlg-error : "اسحب لتغيير الترتيب  •  اضغط مرتين على الاسم لتعديله";
+                            color: root.acc-dlg-error != "" ? Theme.danger : Theme.muted;
+                            font-size: 13px;
+                            horizontal-alignment: TextHorizontalAlignment.right;
+                            vertical-alignment: TextVerticalAlignment.center;
+                            overflow: TextOverflow.elide;
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            AppButton {
+                                text: "رجوع";
+                                clicked => {
+                                    root.acc-dlg-page = 0;
+                                    acc-name-in.focus-input();
+                                }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            AppButton { text: "إغلاق"; clicked => { root.acc-dlg-open = false; } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.person-dlg-open : Rectangle {
+        background: #00000055;
+        init => {
+            person-name-in.focus-input();
+            person-name-in.select-input();
+        }
+        TouchArea { clicked => { root.person-dlg-open = false; } }
+
+        Rectangle {
+            width: 460px;
+            height: 380px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.surface;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            TouchArea { }
+
+            FocusScope {
+                capture-key-pressed(event) => {
+                    if (event.text == Key.Escape) {
+                        root.person-dlg-open = false;
+                        return EventResult.accept;
+                    }
+                    return EventResult.reject;
+                }
+
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 12px;
+                    Text {
+                        text: "بيانات الشخص";
+                        font-size: 18px;
+                        font-weight: 700;
+                        color: Theme.text;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                    }
+                    Field {
+                        label: "اسم الشخص";
+                        person-name-in := AppInput {
+                            text <=> root.person-dlg-name;
+                            accepted => {
+                                if (root.save-person(person-name-in.text, root.person-dlg-supplier, root.person-dlg-customer, root.person-dlg-employee)) {
+                                    root.person-dlg-open = false;
+                                }
+                            }
+                        }
+                    }
+                    AppCheck { label: "مورد"; checked <=> root.person-dlg-supplier; }
+                    AppCheck { label: "عميل"; checked <=> root.person-dlg-customer; }
+                    AppCheck { label: "موظف"; checked <=> root.person-dlg-employee; }
+                    Text {
+                        text: root.person-dlg-error;
+                        color: Theme.danger;
+                        font-size: 13px;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                        vertical-alignment: TextVerticalAlignment.center;
+                        wrap: TextWrap.word-wrap;
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        AppButton {
+                            text: "حذف الشخص";
+                            danger: true;
+                            clicked => {
+                                if (root.delete-person-dlg()) {
+                                    root.person-dlg-open = false;
+                                }
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        AppButton { text: "إلغاء"; clicked => { root.person-dlg-open = false; } }
+                        AppButton {
+                            text: "حفظ";
+                            primary: true;
+                            clicked => {
+                                if (root.save-person(person-name-in.text, root.person-dlg-supplier, root.person-dlg-customer, root.person-dlg-employee)) {
+                                    root.person-dlg-open = false;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.item-dlg-open : Rectangle {
+        background: #00000055;
+        init => {
+            item-name-in.focus-input();
+            item-name-in.select-input();
+        }
+        TouchArea { clicked => { root.item-dlg-open = false; } }
+
+        Rectangle {
+            width: 460px;
+            height: 292px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.surface;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            TouchArea { }
+
+            FocusScope {
+                capture-key-pressed(event) => {
+                    if (event.text == Key.Escape) {
+                        root.item-dlg-open = false;
+                        return EventResult.accept;
+                    }
+                    return EventResult.reject;
+                }
+
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 12px;
+                    Text {
+                        text: "بيانات الصنف";
+                        font-size: 18px;
+                        font-weight: 700;
+                        color: Theme.text;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                    }
+                    Field {
+                        label: "اسم الصنف";
+                        item-name-in := AppInput {
+                            text <=> root.item-dlg-name;
+                            accepted => {
+                                if (root.save-item(item-name-in.text, root.item-dlg-service)) {
+                                    root.item-dlg-open = false;
+                                }
+                            }
+                        }
+                    }
+                    AppCheck {
+                        label: "خدمة (بدون كمية — لا يظهر في تقرير المخزن)";
+                        checked <=> root.item-dlg-service;
+                    }
+                    Text {
+                        text: root.item-dlg-error;
+                        color: Theme.danger;
+                        font-size: 13px;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                        vertical-alignment: TextVerticalAlignment.center;
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        AppButton {
+                            text: "حذف الصنف";
+                            danger: true;
+                            clicked => {
+                                if (root.delete-item-dlg()) {
+                                    root.item-dlg-open = false;
+                                }
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        AppButton { text: "إلغاء"; clicked => { root.item-dlg-open = false; } }
+                        AppButton {
+                            text: "حفظ";
+                            primary: true;
+                            clicked => {
+                                if (root.save-item(item-name-in.text, root.item-dlg-service)) {
+                                    root.item-dlg-open = false;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =====================================================
+    //  نافذة: إضافة إلى خزينة البنك + تحويل بين الخزائن
+    // =====================================================
+    if root.tf-open : Rectangle {
+        background: #00000055;
+        init => {
+            if (root.dlg-focus == 1) {
+                add-date.focus-input();
+                add-date.select-input();
+            } else if (root.dlg-focus == 3) {
+                add-notes.focus-input();
+                add-notes.select-input();
+            } else if (root.dlg-focus == 4) {
+                tf-date.focus-input();
+                tf-date.select-input();
+            } else if (root.dlg-focus == 5) {
+                tf-amount.focus-input();
+                tf-amount.select-input();
+            } else if (root.dlg-focus == 6) {
+                tf-notes.focus-input();
+                tf-notes.select-input();
+            } else if (root.dlg-focus == 2) {
+                add-amount.focus-input();
+                add-amount.select-input();
+            } else {
+                add-amount.focus-input();
+            }
+        }
+        TouchArea { clicked => { root.tf-open = false; } }
+
+        Rectangle {
+            width: min(parent.width - 40px, 720px);
+            height: min(parent.height - 30px, 460px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.surface;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            TouchArea { }
+
+            FocusScope {
+                capture-key-pressed(event) => {
+                    if (event.text == Key.Escape) {
+                        root.tf-open = false;
+                        return EventResult.accept;
+                    }
+                    return EventResult.reject;
+                }
+
+                Flickable {
+                content-height: 460px;
+                VerticalLayout {
+                    width: parent.width;
+                    height: 460px;
+                    padding: 18px;
+                    spacing: 10px;
+
+                    // ---------- إضافة إلى البنك ----------
+                    Text {
+                        text: "إضافة إلى خزينة البنك";
+                        font-size: 17px;
+                        font-weight: 700;
+                        color: Theme.text;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                    }
+                    FocusScope {
+                        height: 108px;
+                        // Shift+Enter ينقلك لخانة الملاحظات
+                        capture-key-pressed(event) => {
+                            if (event.text == Key.Return && event.modifiers.shift) {
+                                add-notes.focus-input();
+                                return EventResult.accept;
+                            }
+                            return EventResult.reject;
+                        }
+                        VerticalLayout {
+                            spacing: 8px;
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Rectangle { horizontal-stretch: 1; }
+                                Field {
+                                    label: "المبلغ";
+                                    add-amount := AppInput {
+                                        width: 150px;
+                                        align: TextHorizontalAlignment.center;
+                                        text <=> root.add-amount-text;
+                                        edited(t) => { self.text = root.format-number(t); self.end-cursor(); }
+                                        accepted => { add-notes.focus-input(); }
+                                    }
+                                }
+                                Field {
+                                    label: "التاريخ";
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        AppButton { min-width: 34px; text: "‹"; clicked => { root.add-nav(1, add-date.text); } }
+                                        AppButton {
+                                            text: "تقويم";
+                                            clicked => { root.open-calendar(3, add-date.text); root.cal-open = true; }
+                                        }
+                                        add-date := AppInput {
+                                            width: 130px;
+                                            align: TextHorizontalAlignment.center;
+                                            text <=> root.add-date-text;
+                                            edited(t) => { self.text = root.sanitize(t, 2); }
+                                            accepted => { add-amount.focus-input(); }
+                                        }
+                                        AppButton { min-width: 34px; text: "›"; clicked => { root.add-nav(-1, add-date.text); } }
+                                    }
+                                }
+                                Field {
+                                    label: "الخزينة";
+                                    PickerBox {
+                                        width: 200px;
+                                        disabled: true;
+                                        text: root.bank-label;
+                                        placeholder: "لا توجد خزينة بنك";
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                AppButton {
+                                    text: "حذف";
+                                    danger: true;
+                                    enabled: root.add-editing;
+                                    clicked => {
+                                        if (root.delete-add-tx()) {
+                                            root.tf-open = false;
+                                        }
+                                    }
+                                }
+                                AppButton {
+                                    text: root.add-editing ? "تحديث" : "إضافة";
+                                    primary: true;
+                                    clicked => {
+                                        if (root.submit-add(add-date.text, add-amount.text, add-notes.text)) {
+                                            root.tf-open = false;
+                                        }
+                                    }
+                                }
+                                add-notes := AppInput {
+                                    horizontal-stretch: 1;
+                                    placeholder: "ملاحظات (Shift+Enter للوصول هنا، ثم Enter للإضافة / التحديث)";
+                                    text <=> root.add-notes-text;
+                                    accepted => {
+                                        if (root.submit-add(add-date.text, add-amount.text, add-notes.text)) {
+                                            root.tf-open = false;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: Theme.border; }
+
+                    // ---------- تحويل بين خزينتين ----------
+                    Text {
+                        text: "تحويل من خزينة لأخرى";
+                        font-size: 17px;
+                        font-weight: 700;
+                        color: Theme.text;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                    }
+                    FocusScope {
+                        height: 172px;
+                        capture-key-pressed(event) => {
+                            if (event.text == Key.Return && event.modifiers.shift) {
+                                tf-notes.focus-input();
+                                return EventResult.accept;
+                            }
+                            return EventResult.reject;
+                        }
+                        VerticalLayout {
+                            spacing: 8px;
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Rectangle { horizontal-stretch: 1; }
+                                Field {
+                                    label: "إلى";
+                                    PickerBox {
+                                        width: 260px;
+                                        text: root.tf-to-label;
+                                        placeholder: "اختر الخزينة أو الحساب";
+                                        clicked => { root.open-picker(5); root.picker-open = true; }
+                                    }
+                                }
+                                Field {
+                                    label: "من";
+                                    PickerBox {
+                                        width: 260px;
+                                        text: root.tf-from-label;
+                                        placeholder: "اختر الخزينة أو الحساب";
+                                        clicked => { root.open-picker(4); root.picker-open = true; }
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Rectangle { horizontal-stretch: 1; }
+                                Field {
+                                    label: "المبلغ";
+                                    tf-amount := AppInput {
+                                        width: 150px;
+                                        align: TextHorizontalAlignment.center;
+                                        text <=> root.tf-amount-text;
+                                        edited(t) => { self.text = root.format-number(t); self.end-cursor(); }
+                                        accepted => { tf-notes.focus-input(); }
+                                    }
+                                }
+                                Field {
+                                    label: "التاريخ";
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        AppButton { min-width: 34px; text: "‹"; clicked => { root.tf-nav(1, tf-date.text); } }
+                                        AppButton {
+                                            text: "تقويم";
+                                            clicked => { root.open-calendar(4, tf-date.text); root.cal-open = true; }
+                                        }
+                                        tf-date := AppInput {
+                                            width: 130px;
+                                            align: TextHorizontalAlignment.center;
+                                            text <=> root.tf-date-text;
+                                            edited(t) => { self.text = root.sanitize(t, 2); }
+                                            accepted => { tf-amount.focus-input(); }
+                                        }
+                                        AppButton { min-width: 34px; text: "›"; clicked => { root.tf-nav(-1, tf-date.text); } }
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                AppButton {
+                                    text: "حذف";
+                                    danger: true;
+                                    enabled: root.tf-editing;
+                                    clicked => {
+                                        if (root.delete-tf-tx()) {
+                                            root.tf-open = false;
+                                        }
+                                    }
+                                }
+                                AppButton {
+                                    text: root.tf-editing ? "تحديث" : "تحويل";
+                                    primary: true;
+                                    clicked => {
+                                        if (root.submit-transfer(tf-date.text, tf-amount.text, tf-notes.text)) {
+                                            root.tf-open = false;
+                                        }
+                                    }
+                                }
+                                tf-notes := AppInput {
+                                    horizontal-stretch: 1;
+                                    placeholder: "ملاحظات (Shift+Enter للوصول هنا، ثم Enter للتحويل / التحديث)";
+                                    text <=> root.tf-notes-text;
+                                    accepted => {
+                                        if (root.submit-transfer(tf-date.text, tf-amount.text, tf-notes.text)) {
+                                            root.tf-open = false;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 10px;
+                        AppButton { text: "إغلاق"; clicked => { root.tf-open = false; } }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.tf-error;
+                            color: Theme.danger;
+                            font-size: 13px;
+                            horizontal-alignment: TextHorizontalAlignment.right;
+                            vertical-alignment: TextVerticalAlignment.center;
+                        }
+                    }
+                }
+                }
+            }
+        }
+    }
+
+    // =====================================================
+    //  نافذة اختيار صنف / حساب / خزينة
+    // =====================================================
+    if root.picker-open : Rectangle {
+        background: #00000055;
+        init => { search-in.focus-input(); }
+        TouchArea { clicked => { root.picker-open = false; } }
+
+        Rectangle {
+            width: 440px;
+            height: min(parent.height - 40px, 520px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.surface;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            TouchArea { }
+
+            FocusScope {
+                capture-key-pressed(event) => {
+                    if (event.text == Key.Escape) {
+                        if (root.picker-tree && root.picker-level == 1) {
+                            root.picker-back();
+                            search-in.text = "";
+                        } else {
+                            root.picker-open = false;
+                        }
+                        return EventResult.accept;
+                    }
+                    return EventResult.reject;
+                }
+
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+                    Text {
+                        text: root.picker-title;
+                        font-size: 18px;
+                        font-weight: 700;
+                        color: Theme.text;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                    }
+                    search-in := AppInput {
+                        placeholder: "ابحث بالاسم أو الرقم";
+                        edited(t) => { root.picker-search(t); }
+                        accepted => {
+                            if (root.picker-tree && root.picker-level == 1) {
+                                if (root.picker-sub-entries.length > 0) {
+                                    root.picker-choose-sub(0);
+                                    root.picker-open = false;
+                                }
+                            } else if (root.picker-entries.length > 0) {
+                                if (root.picker-tree && root.picker-has-subs[0]) {
+                                    root.picker-enter(0);
+                                    search-in.text = "";
+                                } else {
+                                    root.picker-choose(0);
+                                    root.picker-open = false;
+                                    after-pick();
+                                }
+                            }
+                        }
+                    }
+                    // صفحتان تتحركان بسلاسة: القائمة الرئيسية، ثم الموردين داخل الحساب
+                    Rectangle {
+                        vertical-stretch: 1;
+                        clip: true;
+
+                        Rectangle {
+                            width: parent.width;
+                            height: parent.height;
+                            x: (root.picker-tree && root.picker-level == 1) ? parent.width : 0px;
+                            animate x { duration: 240ms; easing: ease-in-out; }
+                            ListView {
+                                width: parent.width;
+                                height: parent.height;
+                                for entry[i] in root.picker-entries : Rectangle {
+                                    height: 38px;
+                                    border-radius: 6px;
+                                    background: row-ta.has-hover ? Theme.accent-soft : transparent;
+                                    row-ta := TouchArea {
+                                        mouse-cursor: MouseCursor.pointer;
+                                        clicked => {
+                                            if (root.picker-tree && root.picker-has-subs[i]) {
+                                                root.picker-enter(i);
+                                                search-in.text = "";
+                                            } else {
+                                                root.picker-choose(i);
+                                                root.picker-open = false;
+                                                after-pick();
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        x: root.picker-tree ? 40px : 10px;
+                                        width: parent.width - self.x - 10px;
+                                        height: parent.height;
+                                        text: entry;
+                                        color: Theme.text;
+                                        horizontal-alignment: TextHorizontalAlignment.right;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                        overflow: TextOverflow.elide;
+                                    }
+                                    // سهم في نهاية الاسم: الحساب له حسابات فرعية
+                                    Text {
+                                        x: 12px;
+                                        width: 24px;
+                                        height: parent.height;
+                                        visible: root.picker-tree && root.picker-has-subs[i];
+                                        text: "‹";
+                                        font-size: 24px;
+                                        font-weight: 700;
+                                        color: Theme.accent;
+                                        horizontal-alignment: TextHorizontalAlignment.left;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.picker-tree : Rectangle {
+                            width: parent.width;
+                            height: parent.height;
+                            x: root.picker-level == 1 ? 0px : -parent.width;
+                            animate x { duration: 240ms; easing: ease-in-out; }
+                            ListView {
+                                width: parent.width;
+                                height: parent.height;
+                                for entry[i] in root.picker-sub-entries : Rectangle {
+                                    height: 38px;
+                                    border-radius: 6px;
+                                    background: sub-ta.has-hover ? Theme.accent-soft : transparent;
+                                    sub-ta := TouchArea {
+                                        mouse-cursor: MouseCursor.pointer;
+                                        clicked => {
+                                            root.picker-choose-sub(i);
+                                            root.picker-open = false;
+                                        }
+                                    }
+                                    Text {
+                                        x: 10px;
+                                        width: parent.width - 20px;
+                                        height: parent.height;
+                                        text: entry;
+                                        color: Theme.text;
+                                        horizontal-alignment: TextHorizontalAlignment.right;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                        overflow: TextOverflow.elide;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        AppButton { text: "إلغاء"; clicked => { root.picker-open = false; } }
+                        if root.picker-tree && root.picker-level == 1 : AppButton {
+                            text: "رجوع";
+                            clicked => { root.picker-back(); search-in.text = ""; }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                }
+            }
+        }
+    }
+
+    // =====================================================
+    //  نافذة تعديل الكمية والسعر
+    // =====================================================
+    if root.edit-open : Rectangle {
+        background: #00000055;
+        init => {
+            if (root.edit-focus-price) {
+                edit-price.focus-input();
+                edit-price.select-input();
+            } else {
+                edit-qty.focus-input();
+                edit-qty.select-input();
+            }
+        }
+        TouchArea { clicked => { root.edit-open = false; } }
+
+        Rectangle {
+            width: 400px;
+            height: 290px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.surface;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            TouchArea { }
+
+            FocusScope {
+                capture-key-pressed(event) => {
+                    if (event.text == Key.Escape) {
+                        root.edit-open = false;
+                        return EventResult.accept;
+                    }
+                    return EventResult.reject;
+                }
+
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 10px;
+                    Text {
+                        text: root.edit-title;
+                        font-size: 18px;
+                        font-weight: 700;
+                        color: Theme.text;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                        overflow: TextOverflow.elide;
+                    }
+                    Field {
+                        label: "الكمية";
+                        edit-qty := AppInput {
+                            align: TextHorizontalAlignment.center;
+                            text <=> root.edit-qty-text;
+                            edited(t) => { self.text = root.format-number(t); self.end-cursor(); }
+                            accepted => { edit-price.focus-input(); edit-price.select-input(); }
+                        }
+                    }
+                    Field {
+                        label: root.tab == 4 ? "سعر البيع" : "سعر الشراء";
+                        edit-price := AppInput {
+                            align: TextHorizontalAlignment.center;
+                            text <=> root.edit-price-text;
+                            edited(t) => { self.text = root.format-number(t); self.end-cursor(); }
+                            accepted => {
+                                if (root.apply-edit(edit-qty.text, edit-price.text)) {
+                                    root.edit-open = false;
+                                    item-code.focus-input();
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        text: root.edit-error;
+                        color: Theme.danger;
+                        font-size: 13px;
+                        horizontal-alignment: TextHorizontalAlignment.right;
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Rectangle { horizontal-stretch: 1; }
+                        AppButton { text: "إلغاء"; clicked => { root.edit-open = false; } }
+                        AppButton {
+                            text: "حفظ";
+                            primary: true;
+                            clicked => {
+                                if (root.apply-edit(edit-qty.text, edit-price.text)) {
+                                    root.edit-open = false;
+                                    item-code.focus-input();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =====================================================
+    //  شاشة الانتظار أثناء تحديث البرنامج
+    // =====================================================
+    if root.updating : Rectangle {
+        background: #000000aa;
+        z: 100;
+        TouchArea { }
+
+        Rectangle {
+            width: min(parent.width - 40px, 460px);
+            height: 250px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.surface;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+                Text {
+                    text: "جارٍ تحديث البرنامج…";
+                    font-size: 20px;
+                    font-weight: 700;
+                    color: Theme.accent;
+                    horizontal-alignment: TextHorizontalAlignment.center;
+                }
+                Text {
+                    text: "يتم تجهيز الملفات وإعادة بناء البرنامج وقد يستغرق ذلك عدة دقائق.\nلا تُغلق البرنامج، وسيُعاد تشغيله تلقائيًا عند الانتهاء.";
+                    font-size: 14px;
+                    color: Theme.text;
+                    horizontal-alignment: TextHorizontalAlignment.center;
+                    wrap: TextWrap.word-wrap;
+                }
+
+                // ---- شريط التقدم ----
+                Rectangle {
+                    height: 14px;
+                    background: Theme.border;
+                    border-radius: 7px;
+                    clip: true;
+                    // يمتلئ من اليمين لليسار (اتجاه عربي)
+                    Rectangle {
+                        width: parent.width * clamp(root.update-progress, 0, 1);
+                        x: parent.width - self.width;
+                        height: parent.height;
+                        background: Theme.accent;
+                        border-radius: 7px;
+                        animate width { duration: 250ms; easing: ease-out; }
+                    }
+                }
+                Text {
+                    text: round(clamp(root.update-progress, 0, 1) * 100) + "%";
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: Theme.text;
+                    horizontal-alignment: TextHorizontalAlignment.center;
+                }
+                Text {
+                    text: root.update-status;
+                    font-size: 12px;
+                    color: Theme.muted;
+                    horizontal-alignment: TextHorizontalAlignment.center;
+                    overflow: TextOverflow.elide;
+                }
+            }
+        }
+    }
+
+    // =====================================================
+    //  التقويم (اختيار التاريخ)
+    // =====================================================
+    if root.cal-open : Rectangle {
+        background: #00000055;
+        TouchArea { clicked => { root.cal-open = false; } }
+
+        Rectangle {
+            width: 340px;
+            height: 372px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.surface;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+
+                // الشهر والسنة (التالي على اليسار والسابق على اليمين)
+                HorizontalLayout {
+                    spacing: 4px;
+                    AppButton { min-width: 38px; text: "«"; clicked => { root.cal-nav(12); } }
+                    AppButton { min-width: 38px; text: "‹"; clicked => { root.cal-nav(1); } }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.cal-title;
+                        font-size: 17px;
+                        font-weight: 700;
+                        color: Theme.text;
+                        horizontal-alignment: TextHorizontalAlignment.center;
+                        vertical-alignment: TextVerticalAlignment.center;
+                    }
+                    AppButton { min-width: 38px; text: "›"; clicked => { root.cal-nav(-1); } }
+                    AppButton { min-width: 38px; text: "»"; clicked => { root.cal-nav(-12); } }
+                }
+
+                // أسماء الأيام (السبت أول يوم على اليمين)
+                Rectangle {
+                    height: 26px;
+                    for name[c] in root.day-names : Text {
+                        x: (6 - c) * 44px;
+                        width: 44px;
+                        height: 26px;
+                        text: name;
+                        font-size: 11px;
+                        color: Theme.muted;
+                        horizontal-alignment: TextHorizontalAlignment.center;
+                        vertical-alignment: TextVerticalAlignment.center;
+                        overflow: TextOverflow.elide;
+                    }
+                }
+
+                // الأيام
+                Rectangle {
+                    height: 216px;
+                    for d[i] in root.cal-cells : Rectangle {
+                        x: (6 - mod(i, 7)) * 44px;
+                        y: floor(i / 7) * 36px;
+                        width: 44px;
+                        height: 36px;
+                        if d > 0 : Rectangle {
+                            x: 3px;
+                            y: 2px;
+                            width: parent.width - 6px;
+                            height: parent.height - 4px;
+                            border-radius: 8px;
+                            background: d == root.cal-selected ? Theme.accent : (day-ta.has-hover ? Theme.accent-soft : transparent);
+                            border-width: d == root.cal-today ? 1px : 0px;
+                            border-color: Theme.accent;
+                            day-ta := TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => {
+                                    root.pick-date(d);
+                                    root.cal-open = false;
+                                    if (root.tab == 1 || root.tab == 4) { item-code.focus-input(); }
+                                }
+                            }
+                            Text {
+                                text: "\{d}";
+                                color: d == root.cal-selected ? white : Theme.text;
+                                horizontal-alignment: TextHorizontalAlignment.center;
+                                vertical-alignment: TextVerticalAlignment.center;
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Rectangle { horizontal-stretch: 1; }
+                    AppButton { text: "إغلاق"; clicked => { root.cal-open = false; } }
+                    AppButton {
+                        text: "اليوم";
+                        primary: true;
+                        clicked => {
+                            root.pick-today();
+                            root.cal-open = false;
+                            if (root.tab == 1 || root.tab == 4) { item-code.focus-input(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
