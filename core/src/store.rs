@@ -7,11 +7,14 @@ use serde::Serialize;
 
 use crate::db::{db_has_data, load_db, open_db, save_db};
 use crate::invoice::{available_for_sale, item_code, last_purchase_price, stock, InvSession, InvoiceView};
-use crate::treasury::{statement, StmtRow};
+use crate::treasury::{
+    delete_tx, ep_options, ep_parse, save_add, save_transfer, statement, tx_detail, EpOption, StmtRow,
+    TxDto,
+};
 use crate::lists::{self, kind_from_str};
 use crate::model::*;
 use crate::paths::{db_path, legacy_json_path};
-use crate::settings::{load_settings, NamesFile};
+use crate::settings::{load_settings, NameAccount, NameItem, NamePerson, NamesFile, Settings};
 
 pub struct Store {
     pub db: Db,
@@ -432,5 +435,66 @@ impl Store {
             all_tr: ALL_TR,
             other_tr: OTHER_TR,
         })
+    }
+}
+
+// ====================== حركات الخزينة: إضافة / تحويل / حذف ======================
+
+#[derive(Serialize, Clone)]
+pub struct TxDefaults {
+    pub date: String,
+    pub bank: String,
+}
+
+impl Store {
+    pub fn tx_options(&self) -> Vec<EpOption> {
+        ep_options(&self.db)
+    }
+
+    pub fn tx_detail(&self, no: u32) -> Option<TxDto> {
+        tx_detail(&self.db, no)
+    }
+
+    pub fn tx_defaults(&self) -> TxDefaults {
+        TxDefaults {
+            date: self.sess.session_date.clone(),
+            bank: crate::invoice::default_treasury(&self.db)
+                .map(|id| crate::lists::name_of(&self.db.treasuries, Some(id)))
+                .unwrap_or_default(),
+        }
+    }
+
+    pub fn tx_save_add(
+        &mut self,
+        cur: Option<u32>,
+        date: &str,
+        amount: &str,
+        notes: &str,
+    ) -> Result<String, String> {
+        let msg = save_add(&mut self.db, cur, date, amount, notes)?;
+        self.persist()?;
+        Ok(msg)
+    }
+
+    pub fn tx_save_transfer(
+        &mut self,
+        cur: Option<u32>,
+        from: &str,
+        to: &str,
+        date: &str,
+        amount: &str,
+        notes: &str,
+    ) -> Result<String, String> {
+        let f = ep_parse(from).ok_or("اختر الجهة المحوَّل منها (خزينة أو حساب فرعي)")?;
+        let t = ep_parse(to).ok_or("اختر الجهة المحوَّل إليها (خزينة أو حساب فرعي)")?;
+        let msg = save_transfer(&mut self.db, cur, f, t, date, amount, notes)?;
+        self.persist()?;
+        Ok(msg)
+    }
+
+    pub fn tx_delete(&mut self, no: u32) -> Result<String, String> {
+        delete_tx(&mut self.db, no)?;
+        self.persist()?;
+        Ok("تم حذف الحركة".to_string())
     }
 }

@@ -6,7 +6,8 @@
 use std::sync::Mutex;
 
 use sahl_core::invoice::InvoiceView;
-use sahl_core::store::{ItemInfoDto, ListsDto, StatementDto, Store};
+use sahl_core::store::{ItemInfoDto, ListsDto, StatementDto, Store, TxDefaults};
+use sahl_core::treasury::{EpOption, TxDto};
 use tauri::State;
 
 struct AppState(Mutex<Store>);
@@ -193,6 +194,52 @@ fn statement(
     lock(&state)?.statement(tid, &from, &to)
 }
 
+// ---------- حركات الخزينة ----------
+
+#[tauri::command]
+fn tx_options(state: State<AppState>) -> Result<Vec<EpOption>, String> {
+    Ok(lock(&state)?.tx_options())
+}
+
+#[tauri::command]
+fn tx_detail(state: State<AppState>, no: u32) -> Result<Option<TxDto>, String> {
+    Ok(lock(&state)?.tx_detail(no))
+}
+
+#[tauri::command]
+fn tx_defaults(state: State<AppState>) -> Result<TxDefaults, String> {
+    Ok(lock(&state)?.tx_defaults())
+}
+
+#[tauri::command]
+fn tx_save_add(
+    state: State<AppState>,
+    cur: Option<u32>,
+    date: String,
+    amount: String,
+    notes: String,
+) -> Result<String, String> {
+    lock(&state)?.tx_save_add(cur, &date, &amount, &notes)
+}
+
+#[tauri::command]
+fn tx_save_transfer(
+    state: State<AppState>,
+    cur: Option<u32>,
+    from: String,
+    to: String,
+    date: String,
+    amount: String,
+    notes: String,
+) -> Result<String, String> {
+    lock(&state)?.tx_save_transfer(cur, &from, &to, &date, &amount, &notes)
+}
+
+#[tauri::command]
+fn tx_delete(state: State<AppState>, no: u32) -> Result<String, String> {
+    lock(&state)?.tx_delete(no)
+}
+
 fn main() {
     let store = match Store::open() {
         Ok(s) => s,
@@ -215,7 +262,7 @@ fn main() {
             add_sub, rename_sub, reorder_sub, delete_sub,
             inv_view, item_info, inv_set_header, inv_add_line, inv_edit_line, inv_delete_line,
             inv_undo, inv_save, inv_delete, inv_go, inv_switch_kind,
-            statement
+            statement, tx_options, tx_detail, tx_defaults, tx_save_add, tx_save_transfer, tx_delete
         ])
         .run(tauri::generate_context!());
 

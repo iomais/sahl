@@ -1,5 +1,7 @@
 use std::fs;
 
+use serde::{Deserialize, Serialize};
+
 use crate::lists::add_named;
 use crate::model::*;
 use crate::paths::settings_path;

@@ -1,4 +1,5 @@
 use crate::model::*;
+use crate::text::parse_num;
 
 pub fn add_named(list: &mut Vec<Named>, name: &str, next_id: &mut u32) -> Result<(), String> {
     let name = name.trim();

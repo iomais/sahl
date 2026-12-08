@@ -201,9 +201,9 @@ function openLineDialog(l) {
   const note = document.createElement('div');
   note.className = 'dialog-note';
   note.textContent = l.service ? 'صنف خدمي (مش بيتحسب في المخزن)' : 'المخزون الحالي: ' + fmtQty(l.stock);
-  box.insertBefore(qty.wrap, err.nextSibling);
-  box.insertBefore(price.wrap, err.nextSibling);
-  box.insertBefore(note, err.nextSibling);
+  const frag = document.createDocumentFragment();
+  frag.append(qty.wrap, price.wrap, note);
+  box.insertBefore(frag, err.nextSibling);
 
   actions.append(
     button('حذف الصنف', 'danger', async () => {

@@ -1459,10 +1459,7 @@ impl App {
     fn delete_tx(&mut self, region: u8) -> Result<(), String> {
         let cur = if region == 0 { self.add_cur } else { self.tf_cur };
         let no = cur.ok_or("لا توجد حركة محمّلة للحذف")?;
-        self.db.transactions.retain(|t| t.no != no);
-        if region == 1 {
-            self.db.person_tx.retain(|t| t.no != no);
-        }
+        delete_tx(&mut self.db, no)?;
         self.reset_region(region);
         self.info = "تم حذف الحركة".to_string();
         Ok(())
@@ -1470,9 +1467,7 @@ impl App {
 
     // رقم فريد بين حركات الخزينة وتحويلات الأشخاص
     fn next_tx_no(&self) -> u32 {
-        let a = self.db.transactions.iter().map(|t| t.no).max().unwrap_or(0);
-        let b = self.db.person_tx.iter().map(|t| t.no).max().unwrap_or(0);
-        a.max(b) + 1
+        next_tx_no(&self.db)
     }
 
     // اسم طرف التحويل للعرض: اسم الخزينة، أو "الحساب / الشخص"
@@ -1482,126 +1477,20 @@ impl App {
 
     // الطرف صالح؟ الخزينة موجودة، أو الحساب الفرعي موجود داخل حسابه الرئيسي
     fn ep_check(&self, ep: Ep) -> Result<(), String> {
-        match ep {
-            Ep::Tr(t) => {
-                if self.db.treasuries.iter().any(|x| x.id == t) {
-                    Ok(())
-                } else {
-                    Err("الخزينة غير موجودة".into())
-                }
-            }
-            Ep::Per(a, s) => {
-                let ok = self
-                    .db
-                    .accounts
-                    .iter()
-                    .find(|x| x.id == a)
-                    .and_then(|x| x.subs.iter().find(|y| y.id == s))
-                    .is_some();
-                if ok {
-                    Ok(())
-                } else {
-                    Err("الحساب الفرعي المختار غير موجود".into())
-                }
-            }
-        }
+        ep_check(&self.db, ep)
     }
 
     fn submit_add(&mut self, date: &str, amount: &str, notes: &str) -> Result<(), String> {
-        let bank = self
-            .bank_treasury()
-            .ok_or("لا توجد خزينة باسم «خزينة البنك». أضفها أولاً من تبويب الأصناف والحسابات والخزائن")?;
-        let d = parse_date(date).ok_or("التاريخ غير صحيح (مثال: 2026-11-12)")?;
-        let amt = parse_num(amount).filter(|a| *a > 0.0).ok_or("اكتب مبلغًا صحيحًا أكبر من صفر")?;
-        let cur = self.add_cur;
-        if let Some(t) = self.db.transactions.iter_mut().find(|t| Some(t.no) == cur) {
-            t.date = d.format("%Y-%m-%d").to_string();
-            t.amount = amt;
-            t.notes = notes.trim().to_string();
-            self.info = "تم تحديث الحركة".to_string();
-            return Ok(());
-        }
-        let no = self.next_tx_no();
-        self.db.transactions.push(TreasuryTx {
-            no,
-            date: d.format("%Y-%m-%d").to_string(),
-            from: None,
-            to: bank,
-            amount: amt,
-            notes: notes.trim().to_string(),
-        });
-        self.info = format!(
-            "تمت إضافة {} إلى {}",
-            fmt_money(amt),
-            name_of(&self.db.treasuries, Some(bank))
-        );
+        let msg = save_add(&mut self.db, self.add_cur, date, amount, notes)?;
+        self.info = msg;
         Ok(())
     }
 
     fn submit_transfer(&mut self, date: &str, amount: &str, notes: &str) -> Result<(), String> {
         let from = self.tf_from.ok_or("اختر الجهة المحوَّل منها (خزينة أو حساب فرعي)")?;
         let to = self.tf_to.ok_or("اختر الجهة المحوَّل إليها (خزينة أو حساب فرعي)")?;
-        if from == to {
-            return Err("الجهتان متطابقتان، اختر جهتين مختلفتين".into());
-        }
-        self.ep_check(from)?;
-        self.ep_check(to)?;
-        let d = parse_date(date).ok_or("التاريخ غير صحيح (مثال: 2026-11-12)")?;
-        let amt = parse_num(amount).filter(|a| *a > 0.0).ok_or("اكتب مبلغًا صحيحًا أكبر من صفر")?;
-        let ds = d.format("%Y-%m-%d").to_string();
-        let notes = notes.trim().to_string();
-        let cur = self.tf_cur;
-        // التعديل: نشيل الحركة القديمة (ممكن تكون في الجدول التاني لو نوع الأطراف اتغيّر) ونحفظها بنفس رقمها
-        let no = match cur {
-            Some(n) => {
-                self.db.transactions.retain(|t| t.no != n);
-                self.db.person_tx.retain(|t| t.no != n);
-                n
-            }
-            None => self.next_tx_no(),
-        };
-        match (from, to) {
-            (Ep::Tr(f), Ep::Tr(t)) => self.db.transactions.push(TreasuryTx {
-                no,
-                date: ds,
-                from: Some(f),
-                to: t,
-                amount: amt,
-                notes,
-            }),
-            _ => {
-                let (fa, fs, ftr) = match from {
-                    Ep::Tr(t) => (0, 0, Some(t)),
-                    Ep::Per(a, s) => (a, s, None),
-                };
-                let (ta, ts, ttr) = match to {
-                    Ep::Tr(t) => (0, 0, Some(t)),
-                    Ep::Per(a, s) => (a, s, None),
-                };
-                self.db.person_tx.push(PersonTx {
-                    no,
-                    date: ds,
-                    from_acc: fa,
-                    from_sub: fs,
-                    to_acc: ta,
-                    to_sub: ts,
-                    from_tr: ftr,
-                    to_tr: ttr,
-                    amount: amt,
-                    notes,
-                });
-            }
-        }
-        self.info = if cur.is_some() {
-            "تم تحديث الحركة".to_string()
-        } else {
-            format!(
-                "تم تحويل {} من {} إلى {}",
-                fmt_money(amt),
-                self.ep_text(Some(from)),
-                self.ep_text(Some(to))
-            )
-        };
+        let msg = save_transfer(&mut self.db, self.tf_cur, from, to, date, amount, notes)?;
+        self.info = msg;
         Ok(())
     }
 
