@@ -6,7 +6,7 @@
 use std::sync::Mutex;
 
 use sahl_core::invoice::InvoiceView;
-use sahl_core::store::{ItemInfoDto, ListsDto, StatementDto, Store, TxDefaults};
+use sahl_core::store::{ItemInfoDto, ListsDto, StatementDto, StockViewDto, Store, TxDefaults};
 use sahl_core::treasury::{EpOption, TxDto};
 use tauri::State;
 
@@ -240,6 +240,13 @@ fn tx_delete(state: State<AppState>, no: u32) -> Result<String, String> {
     lock(&state)?.tx_delete(no)
 }
 
+// ---------- حركة المخزن ----------
+
+#[tauri::command]
+fn stock_view(state: State<AppState>, from: String, to: String) -> Result<StockViewDto, String> {
+    lock(&state)?.stock_view(&from, &to)
+}
+
 fn main() {
     let store = match Store::open() {
         Ok(s) => s,
@@ -262,7 +269,8 @@ fn main() {
             add_sub, rename_sub, reorder_sub, delete_sub,
             inv_view, item_info, inv_set_header, inv_add_line, inv_edit_line, inv_delete_line,
             inv_undo, inv_save, inv_delete, inv_go, inv_switch_kind,
-            statement, tx_options, tx_detail, tx_defaults, tx_save_add, tx_save_transfer, tx_delete
+            statement, tx_options, tx_detail, tx_defaults, tx_save_add, tx_save_transfer, tx_delete,
+            stock_view
         ])
         .run(tauri::generate_context!());
 

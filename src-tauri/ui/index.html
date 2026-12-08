@@ -15,7 +15,7 @@
       <button class="tab active" data-tab="0">الأصناف والحسابات والخزائن</button>
       <button class="tab" data-tab="1">فاتورة الشراء</button>
       <button class="tab" data-tab="2">الخزينة</button>
-      <button class="tab" disabled>حركة المخزن</button>
+      <button class="tab" data-tab="3">حركة المخزن</button>
       <button class="tab" data-tab="4">فاتورة البيع</button>
       <button class="tab" disabled>المركز المالي</button>
     </nav>
@@ -115,6 +115,36 @@
         <div class="inv-empty" id="st-empty" hidden>مفيش حركات في الفترة دي</div>
       </div>
     </section>
+
+    <section class="invoice" id="view-stock" hidden>
+      <div class="inv-head">
+        <div class="inv-fields">
+          <label class="fld w-sm"><span>من تاريخ</span><input id="sk-from" /></label>
+          <label class="fld w-sm"><span>إلى تاريخ</span><input id="sk-to" /></label>
+          <button class="btn-primary tall" id="sk-show">عرض</button>
+        </div>
+        <div class="inv-nav">
+          <span id="sk-summary" class="pos"></span>
+        </div>
+      </div>
+
+      <div class="inv-body">
+        <table class="inv-table stmt">
+          <thead>
+            <tr>
+              <th class="c-num">#</th>
+              <th class="c-item">الصنف</th>
+              <th class="c-num">رصيد سابق</th>
+              <th class="c-num">مشتريات</th>
+              <th class="c-num">مبيعات</th>
+              <th class="c-num">الرصيد</th>
+            </tr>
+          </thead>
+          <tbody id="sk-rows"></tbody>
+        </table>
+        <div class="inv-empty" id="sk-empty" hidden>مفيش أصناف</div>
+      </div>
+    </section>
   </main>
 
   <footer class="statusbar">
@@ -134,5 +164,6 @@
   <script src="app.js"></script>
   <script src="invoice.js"></script>
   <script src="treasury.js"></script>
+  <script src="stock.js"></script>
 </body>
 </html>

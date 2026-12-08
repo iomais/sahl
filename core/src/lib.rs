@@ -6,6 +6,7 @@ pub mod model;
 pub mod paths;
 pub mod settings;
 pub mod store;
+pub mod stock;
 pub mod text;
 pub mod treasury;
 
@@ -16,6 +17,7 @@ pub mod prelude {
     pub use crate::model::*;
     pub use crate::paths::*;
     pub use crate::settings::*;
+    pub use crate::stock::*;
     pub use crate::text::*;
     pub use crate::treasury::*;
 }

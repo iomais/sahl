@@ -57,17 +57,6 @@ const MONTHS: [&str; 12] = [
 
 
 
-// صف في تقرير حركة المخزن
-struct StockRow {
-    uid: u32,
-    code: usize,
-    name: String,
-    opening: f64,
-    sales: f64,
-    purchases: f64,
-    balance: f64,
-}
-
 struct App {
     db: Db,
     conn: Connection,   // قاعدة SQLite
@@ -1535,68 +1524,27 @@ impl App {
         let Some((from, to)) = self.st_applied else {
             return vec![];
         };
-        // لكل صنف: (رصيد سابق، شراء الفترة، بيع الفترة) من الفواتير المحفوظة
-        let mut sums: HashMap<u32, (f64, f64, f64)> = HashMap::new();
-        for inv in self.db.invoices.iter().filter(|i| i.saved) {
-            let Some(d) = parse_date(&inv.date) else { continue };
-            if d > to {
-                continue;
-            }
-            let sale = inv.kind == 1;
-            for l in &inv.lines {
-                let e = sums.entry(l.item).or_insert((0.0, 0.0, 0.0));
-                if d < from {
-                    if sale {
-                        e.0 -= l.qty;
-                    } else {
-                        e.0 += l.qty;
-                    }
-                } else if sale {
-                    e.2 += l.qty;
-                } else {
-                    e.1 += l.qty;
-                }
-            }
-        }
-        self.db
-            .items
-            .iter()
-            .enumerate()
-            .filter(|(_, it)| !it.service)
-            .map(|(pos, it)| {
-                let (opening, purchases, sales) = sums.get(&it.id).copied().unwrap_or((0.0, 0.0, 0.0));
-                StockRow {
-                    uid: it.id,
-                    code: pos + 1,
-                    name: it.name.clone(),
-                    opening,
-                    sales,
-                    purchases,
-                    balance: opening + purchases - sales,
-                }
-            })
-            .collect()
+        sahl_core::stock::rows(&self.db, from, to)
     }
 
     fn stock_view(&self) -> (Vec<StockView>, String) {
-        if self.st_applied.is_none() {
+        let Some((from, to)) = self.st_applied else {
             return (vec![], String::new());
-        }
-        let rows = self.stock_rows_raw();
-        let n = rows.len();
+        };
+        let (rows, summary) = sahl_core::stock::view(&self.db, from, to);
         let views = rows
             .iter()
             .map(|r| StockView {
                 code: r.code.to_string().into(),
                 name: r.name.clone().into(),
-                opening: fmt_qty(r.opening).into(),
-                sales: fmt_qty(r.sales).into(),
-                purchases: fmt_qty(r.purchases).into(),
-                balance: fmt_qty(r.balance).into(),
+                opening: r.opening.clone().into(),
+                sales: r.sales.clone().into(),
+                purchases: r.purchases.clone().into(),
+                balance: r.balance.clone().into(),
                 uid: r.uid as i32,
             })
             .collect();
-        (views, format!("عدد الأصناف: {}", n))
+        (views, summary)
     }
 
     fn export_stock(&mut self) -> Result<(), String> {

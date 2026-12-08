@@ -410,3 +410,6 @@ body {
 /* الأرقام في الجداول: اتجاه لاتيني عشان السالب يظهر صح (-36,450) */
 .inv-table td.c-num { direction: ltr; text-align: right; }
 .inv-table td.c-num.neg { color: var(--danger); }
+
+.field select { width: 100%; font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-alt); color: var(--ink); }
+.field select:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }

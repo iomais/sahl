@@ -498,3 +498,30 @@ impl Store {
         Ok("تم حذف الحركة".to_string())
     }
 }
+
+// ====================== تقرير حركة المخزن ======================
+
+#[derive(Serialize, Clone)]
+pub struct StockViewDto {
+    pub rows: Vec<crate::stock::StockRowDto>,
+    pub summary: String,
+    pub from: String,
+    pub to: String,
+}
+
+impl Store {
+    pub fn stock_view(&self, from: &str, to: &str) -> Result<StockViewDto, String> {
+        let f = crate::text::parse_date(from).ok_or("تاريخ البداية غير صحيح")?;
+        let t = crate::text::parse_date(to).ok_or("تاريخ النهاية غير صحيح")?;
+        if f > t {
+            return Err("تاريخ البداية بعد تاريخ النهاية".into());
+        }
+        let (rows, summary) = crate::stock::view(&self.db, f, t);
+        Ok(StockViewDto {
+            rows,
+            summary,
+            from: f.format("%Y-%m-%d").to_string(),
+            to: t.format("%Y-%m-%d").to_string(),
+        })
+    }
+}
