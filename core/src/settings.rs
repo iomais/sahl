@@ -143,3 +143,93 @@ pub fn save_settings_file(s: &Settings) -> Result<(), String> {
         .map_err(|e| format!("تعذّر تجهيز الإعدادات: {}", e))?;
     fs::write(settings_path(), text).map_err(|e| format!("تعذّر حفظ الإعدادات: {}", e))
 }
+
+// استيراد الأسماء: بيضيف الناقص بس (مبيمسحش ولا بيكرر)
+pub fn import_names(db: &mut Db, file: &NamesFile) -> Result<String, String> {
+        let (mut ni, mut na, mut ns, mut nt, mut np) = (0, 0, 0, 0, 0);
+        for pe in &file.persons {
+            let n = pe.name.trim();
+            if n.is_empty() {
+                continue;
+            }
+            if let Some(x) = db.persons.iter_mut().find(|x| x.name == n) {
+                x.employee |= pe.employee;
+                x.supplier |= pe.supplier;
+                x.customer |= pe.customer;
+            } else if crate::lists::add_person(&mut db.persons, n).is_ok() {
+                if let Some(x) = db.persons.last_mut() {
+                    x.employee = pe.employee;
+                    x.supplier = pe.supplier;
+                    x.customer = pe.customer;
+                }
+                np += 1;
+            }
+        }
+        for it in &file.items {
+            let n = it.name.trim();
+            if n.is_empty() || db.items.iter().any(|x| x.name.trim() == n) {
+                continue;
+            }
+            if crate::lists::add_named(&mut db.items, n, &mut db.next_item_id).is_ok() {
+                if let Some(last) = db.items.last_mut() {
+                    last.service = it.service;
+                }
+                ni += 1;
+            }
+        }
+        for acc in &file.accounts {
+            let n = acc.name.trim();
+            if n.is_empty() {
+                continue;
+            }
+            let pos = match db.accounts.iter().position(|x| x.name.trim() == n) {
+                Some(p) => p,
+                None => {
+                    if crate::lists::add_named(&mut db.accounts, n, &mut db.next_account_id)
+                        .is_err()
+                    {
+                        continue;
+                    }
+                    na += 1;
+                    db.accounts.len() - 1
+                }
+            };
+            for s in acc
+                .subs
+                .iter()
+                .cloned()
+                .chain(acc.person_subs.iter().map(|p| p.name.clone()))
+            {
+                let sn = s.trim();
+                if sn.is_empty() || db.accounts[pos].subs.iter().any(|x| x.name.trim() == sn) {
+                    continue;
+                }
+                let mut next_sub_id = db.accounts[pos]
+                    .subs
+                    .iter()
+                    .map(|x| x.id)
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(1)
+                    .max(1);
+                if crate::lists::add_named(&mut db.accounts[pos].subs, sn, &mut next_sub_id).is_ok()
+                {
+                    ns += 1;
+                }
+            }
+        }
+        for t in &file.treasuries {
+            let n = t.trim();
+            if n.is_empty() || db.treasuries.iter().any(|x| x.name.trim() == n) {
+                continue;
+            }
+            if crate::lists::add_named(&mut db.treasuries, n, &mut db.next_treasury_id).is_ok()
+            {
+                nt += 1;
+            }
+        }
+        Ok(format!(
+            "تمت إضافة {} صنف و{} حساب و{} حساب فرعي و{} خزينة و{} شخص (الموجود مسبقًا لم يتكرر)",
+            ni, na, ns, nt, np
+        ))
+    }

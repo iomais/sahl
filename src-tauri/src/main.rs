@@ -367,6 +367,78 @@ fn db_import(state: State<AppState>) -> Result<String, String> {
     Ok(format!("تم استيراد قاعدة البيانات من: {}", path.display()))
 }
 
+// ---------- الإعدادات: ملف الأسماء والتهيئة ----------
+
+#[tauri::command]
+fn names_export(state: State<AppState>) -> Result<String, String> {
+    let Some(path) = rfd::FileDialog::new()
+        .set_title("تصدير الأسماء")
+        .set_file_name("أسماء الأصناف والحسابات والخزائن.json")
+        .add_filter("JSON", &["json"])
+        .save_file()
+    else {
+        return Ok(String::new());
+    };
+    let file = {
+        let mut s = lock(&state)?;
+        let f = s.export_names()?;
+        s.names_exported();
+        f
+    };
+    let text =
+        serde_json::to_string_pretty(&file).map_err(|e| format!("تعذّر تجهيز الملف: {}", e))?;
+    std::fs::write(&path, text).map_err(|e| format!("تعذّر حفظ الملف: {}", e))?;
+    Ok(format!(
+        "تم تصدير {} صنف و{} حساب و{} خزينة و{} شخص إلى: {}",
+        file.items.len(),
+        file.accounts.len(),
+        file.treasuries.len(),
+        file.persons.len(),
+        path.display()
+    ))
+}
+
+#[tauri::command]
+fn names_import(state: State<AppState>) -> Result<String, String> {
+    let Some(path) = rfd::FileDialog::new()
+        .set_title("استيراد الأسماء")
+        .add_filter("JSON", &["json"])
+        .open_file()
+    else {
+        return Ok(String::new());
+    };
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("تعذّر قراءة الملف: {}", e))?;
+    let file: sahl_core::settings::NamesFile = serde_json::from_str(&text)
+        .map_err(|_| "الملف ليس بصيغة الأسماء المتوقعة (JSON)".to_string())?;
+    let mut s = lock(&state)?;
+    s.import_names(&file)
+}
+
+// حالة التهيئة: هل الأسماء وقاعدة البيانات اتصدّروا؟
+#[tauri::command]
+fn reset_state(state: State<AppState>) -> Result<Vec<bool>, String> {
+    let s = lock(&state)?;
+    Ok(vec![s.reset_names_done, s.reset_db_done])
+}
+
+#[tauri::command]
+fn db_reset(state: State<AppState>) -> Result<String, String> {
+    let sure = rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Warning)
+        .set_title("تهيئة البرنامج")
+        .set_description(
+            "سيتم مسح كل الأصناف والحسابات والخزائن والفواتير والحركات والبدء من جديد. هل أنت متأكد؟",
+        )
+        .set_buttons(rfd::MessageButtons::YesNo)
+        .show();
+    if sure != rfd::MessageDialogResult::Yes {
+        return Ok(String::new());
+    }
+    let mut s = lock(&state)?;
+    s.db_reset()?;
+    Ok("تمت التهيئة: البرنامج يبدأ الآن من جديد".to_string())
+}
+
 fn main() {
     let store = match Store::open() {
         Ok(s) => s,
@@ -392,7 +464,8 @@ fn main() {
             statement, tx_options, tx_detail, tx_defaults, tx_save_add, tx_save_transfer, tx_delete,
             stock_view, recon_view, recon_toggle, recon_set_name, recon_set_amount,
             recon_set_field, recon_add, recon_remove,
-            export_stock_xlsx, export_statement_xlsx, db_export, db_import
+            export_stock_xlsx, export_statement_xlsx, db_export, db_import,
+            names_export, names_import, reset_state, db_reset
         ])
         .run(tauri::generate_context!());
 

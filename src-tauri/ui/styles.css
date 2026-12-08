@@ -449,3 +449,16 @@ body {
   padding: 6px 12px;
   font-size: 12.5px;
 }
+
+/* ملاحظات نافذة الإعدادات */
+.dlg-note {
+  margin: 10px 0;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--muted, #6b7a72);
+}
+
+.dialog-actions button:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}

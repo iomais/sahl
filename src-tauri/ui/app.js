@@ -540,4 +540,6 @@ el('db-import').addEventListener('click', async () => {
 });
 
 
+el('settings').addEventListener('click', () => openSettings());
+
 refresh();

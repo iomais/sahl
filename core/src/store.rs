@@ -20,6 +20,9 @@ pub struct Store {
     pub db: Db,
     pub settings: Settings,
     pub sess: InvSession,
+    // التهيئة مسموحة بس بعد تصدير الأسماء وقاعدة البيانات (زي الواجهة القديمة)
+    pub reset_names_done: bool,
+    pub reset_db_done: bool,
     conn: rusqlite::Connection,
 }
 
@@ -102,12 +105,19 @@ impl Store {
         let sess = InvSession::open(&mut db, &today);
         save_db(&conn, &db)
             .map_err(|e| format!("تعذّر حفظ قاعدة البيانات في:\n{}\n\n{}", path.display(), e))?;
-        Ok(Store { db, settings, sess, conn })
+        Ok(Store {
+            db,
+            settings,
+            sess,
+            reset_names_done: false,
+            reset_db_done: false,
+            conn,
+        })
     }
 
 
     // نسخة من قاعدة البيانات في ملف تاني (VACUUM INTO = ملف نضيف ومضغوط)
-    pub fn db_export(&self, path: &std::path::Path) -> Result<(), String> {
+    pub fn db_export(&mut self, path: &std::path::Path) -> Result<(), String> {
         // ممنوع التصدير فوق قاعدة البيانات الشغّالة نفسها
         if let (Ok(a), Ok(b)) = (fs::canonicalize(path), fs::canonicalize(db_path())) {
             if a == b {
@@ -122,6 +132,7 @@ impl Store {
         self.conn
             .execute(&format!("VACUUM INTO '{}'", p), [])
             .map_err(|e| format!("تعذّر تصدير القاعدة: {}", e))?;
+        self.reset_db_done = true;
         Ok(())
     }
 
@@ -308,6 +319,35 @@ impl Store {
         lists::delete_sub(&mut self.db, account_index, sub_index)?;
         self.persist()?;
         Ok(self.lists())
+    }
+
+
+    // استيراد الأسماء (المنطق في crate::settings::import_names)
+    pub fn import_names(&mut self, file: &NamesFile) -> Result<String, String> {
+        let msg = crate::settings::import_names(&mut self.db, file)?;
+        self.persist()?;
+        Ok(msg)
+    }
+
+    // تصدير الأسماء اتعمل: التهيئة بقت مسموحة من ناحية الأسماء
+    pub fn names_exported(&mut self) {
+        self.reset_names_done = true;
+    }
+
+    // تهيئة البرنامج: مسح كل البيانات والبدء من جديد
+    pub fn db_reset(&mut self) -> Result<(), String> {
+        if !(self.reset_names_done && self.reset_db_done) {
+            return Err("صدّر ملف الأسماء وقاعدة البيانات أولاً".into());
+        }
+        let mut db = Db::default();
+        db.migrate();
+        self.db = db;
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        self.sess = InvSession::open(&mut self.db, &today);
+        self.persist()?;
+        self.reset_names_done = false;
+        self.reset_db_done = false;
+        Ok(())
     }
 
     // ====================== الأسماء (تصدير) ======================

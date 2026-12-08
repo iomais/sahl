@@ -562,76 +562,7 @@ impl App {
         let text = fs::read_to_string(&path).map_err(|e| format!("تعذّر قراءة الملف: {}", e))?;
         let file: NamesFile =
             serde_json::from_str(&text).map_err(|_| "الملف ليس بصيغة الأسماء المتوقعة (JSON)".to_string())?;
-        let (mut ni, mut na, mut ns, mut nt, mut np) = (0, 0, 0, 0, 0);
-        for pe in &file.persons {
-            let n = pe.name.trim();
-            if n.is_empty() {
-                continue;
-            }
-            if let Some(x) = self.db.persons.iter_mut().find(|x| x.name == n) {
-                x.employee |= pe.employee;
-                x.supplier |= pe.supplier;
-                x.customer |= pe.customer;
-            } else if add_person(&mut self.db.persons, n).is_ok() {
-                if let Some(x) = self.db.persons.last_mut() {
-                    x.employee = pe.employee;
-                    x.supplier = pe.supplier;
-                    x.customer = pe.customer;
-                }
-                np += 1;
-            }
-        }
-        for it in &file.items {
-            let n = it.name.trim();
-            if n.is_empty() || self.db.items.iter().any(|x| x.name.trim() == n) {
-                continue;
-            }
-            if add_named(&mut self.db.items, n, &mut self.db.next_item_id).is_ok() {
-                if let Some(last) = self.db.items.last_mut() {
-                    last.service = it.service;
-                }
-                ni += 1;
-            }
-        }
-        for acc in &file.accounts {
-            let n = acc.name.trim();
-            if n.is_empty() {
-                continue;
-            }
-            let pos = match self.db.accounts.iter().position(|x| x.name.trim() == n) {
-                Some(p) => p,
-                None => {
-                    if add_named(&mut self.db.accounts, n, &mut self.db.next_account_id).is_err() {
-                        continue;
-                    }
-                    na += 1;
-                    self.db.accounts.len() - 1
-                }
-            };
-            for s in acc.subs.iter().cloned().chain(acc.person_subs.iter().map(|p| p.name.clone())) {
-                let sn = s.trim();
-                if sn.is_empty() || self.db.accounts[pos].subs.iter().any(|x| x.name.trim() == sn) {
-                    continue;
-                }
-                let mut next_sub_id = self.db.accounts[pos].subs.iter().map(|x| x.id).max().unwrap_or(0).saturating_add(1).max(1);
-                if add_named(&mut self.db.accounts[pos].subs, sn, &mut next_sub_id).is_ok() {
-                    ns += 1;
-                }
-            }
-        }
-        for t in &file.treasuries {
-            let n = t.trim();
-            if n.is_empty() || self.db.treasuries.iter().any(|x| x.name.trim() == n) {
-                continue;
-            }
-            if add_named(&mut self.db.treasuries, n, &mut self.db.next_treasury_id).is_ok() {
-                nt += 1;
-            }
-        }
-        self.sinfo = format!(
-            "تمت إضافة {} صنف و{} حساب و{} حساب فرعي و{} خزينة و{} شخص (الموجود مسبقًا لم يتكرر)",
-            ni, na, ns, nt, np
-        );
+        self.sinfo = sahl_core::settings::import_names(&mut self.db, &file)?;
         Ok(())
     }
 
