@@ -164,12 +164,7 @@ struct App {
 
 // يقبل الأرقام العربية، وفواصل الآلاف (1,000,000)، والفاصلة العشرية (. أو ٫)
 fn parse_num(s: &str) -> Option<f64> {
-    let t: String = norm_digits(s)
-        .chars()
-        .filter(|c| !matches!(c, ',' | '٬' | '،'))
-        .map(|c| if c == '٫' { '.' } else { c })
-        .collect();
-    t.parse::<f64>().ok().filter(|v| v.is_finite())
+    sahl_core::text::parse_num(s)
 }
 
 // تنسيق خانة مبلغ يقبل السالب (علامة - في أولها)
@@ -646,23 +641,16 @@ impl App {
 
     // ---- أنواع الفواتير (شراء / بيع) ----
     fn kind_indices(&self, kind: u8) -> Vec<usize> {
-        self.db
-            .invoices
-            .iter()
-            .enumerate()
-            .filter(|(_, i)| i.kind == kind)
-            .map(|(p, _)| p)
-            .collect()
+        kind_indices(&self.db, kind)
     }
 
     fn last_of_kind(&self, kind: u8) -> usize {
-        self.kind_indices(kind).last().copied().unwrap_or(0)
+        last_of_kind(&self.db, kind)
     }
 
     fn ensure_draft(&mut self, kind: u8) {
-        if !self.db.invoices.iter().any(|i| i.kind == kind && !i.saved) {
-            self.push_draft_kind(kind);
-        }
+        let d = self.session_date.clone();
+        ensure_draft(&mut self.db, kind, &d);
     }
 
     fn switch_kind(&mut self, k: i32) -> Result<(), String> {
@@ -965,37 +953,16 @@ impl App {
 
     // الحساب الافتراضي في الفواتير (لو لسه موجود)
     fn default_account(&self) -> Option<u32> {
-        self.db
-            .main_account
-            .filter(|u| self.db.accounts.iter().any(|a| a.id == *u))
+        default_account(&self.db)
     }
 
     fn default_treasury(&self) -> Option<u32> {
-        self.db.treasuries.iter().find(|t| t.name.trim() == DEFAULT_TREASURY).map(|t| t.id)
+        default_treasury(&self.db)
     }
 
     fn push_draft_kind(&mut self, kind: u8) {
-        let no = self
-            .db
-            .invoices
-            .iter()
-            .filter(|i| i.kind == kind)
-            .map(|i| i.no)
-            .max()
-            .unwrap_or(0)
-            + 1;
-        let treasury = self.default_treasury();
-        self.db.invoices.push(Invoice {
-            kind,
-            no,
-            date: self.session_date.clone(),
-            account: self.default_account(),
-            sub: None,
-            treasury,
-            notes: String::new(),
-            lines: vec![],
-            saved: false,
-        });
+        let d = self.session_date.clone();
+        push_draft(&mut self.db, kind, &d);
     }
 
     // لو "درج النقدية" اتضافت بعد ما الفاتورة اتفتحت
@@ -1004,26 +971,12 @@ impl App {
         if self.tr_treasury.is_none() {
             self.tr_treasury = d;
         }
-        let da = self.default_account();
-        let inv = &mut self.db.invoices[self.cur];
-        if !inv.saved && inv.treasury.is_none() {
-            inv.treasury = d;
-        }
-        // الفاتورة الجديدة الفاضية بتاخد حساب "الرئيس" إلا لو اتغيّر
-        if !inv.saved && inv.account.is_none() && inv.lines.is_empty() {
-            inv.account = da;
-        }
+        fix_defaults(&mut self.db, self.cur);
     }
 
     // المتاح من الصنف = كل المشتريات - كل المبيعات
     fn stock(&self, item: u32) -> f64 {
-        self.db
-            .invoices
-            .iter()
-            .flat_map(|i| i.lines.iter().map(move |l| (i.kind, l)))
-            .filter(|(_, l)| l.item == item)
-            .map(|(k, l)| if k == 1 { -l.qty } else { l.qty })
-            .sum()
+        stock(&self.db, item)
     }
 
     fn inv(&mut self) -> &mut Invoice {
@@ -1070,90 +1023,26 @@ impl App {
     // ---- المخزون وآخر سعر شراء ----
     // المتاح للبيع = مشتريات محفوظة - كل المبيعات (المحفوظة والمسودات)
     fn available_for_sale(&self, item: u32) -> f64 {
-        self.db
-            .invoices
-            .iter()
-            .flat_map(|i| i.lines.iter().map(move |l| (i, l)))
-            .filter(|(_, l)| l.item == item)
-            .map(|(i, l)| {
-                if i.kind == 1 {
-                    -l.qty
-                } else if i.saved {
-                    l.qty
-                } else {
-                    0.0
-                }
-            })
-            .sum()
+        available_for_sale(&self.db, item)
     }
 
     // لا بيع لصنف له كمية من غير رصيد كافي في المخزن (الأصناف الخدمية مستثناة)
     fn check_sale_stock(&self, item: u32, qty: f64, already: f64) -> Result<(), String> {
-        let Some(it) = self.db.items.iter().find(|i| i.id == item) else {
-            return Err("الصنف غير موجود".into());
-        };
-        if it.service {
-            return Ok(());
-        }
-        let avail = self.available_for_sale(item) + already;
-        if qty > avail + 1e-9 {
-            return Err(format!(
-                "لا يمكن بيع هذه الكمية من «{}»، المتاح في المخزن: {}",
-                it.name,
-                fmt_qty(avail.max(0.0))
-            ));
-        }
-        Ok(())
+        check_sale_stock(&self.db, item, qty, already)
     }
 
     // لا يجوز تقليل مشتريات محفوظة (حذف فاتورة / صنف أو تقليل كمية) لو ده هيخلّي رصيد الصنف سالب
     fn check_purchase_reduction(&self, item: u32, reduce: f64) -> Result<(), String> {
-        let Some(it) = self.db.items.iter().find(|i| i.id == item) else {
-            return Ok(());
-        };
-        if it.service || reduce <= 1e-9 {
-            return Ok(());
-        }
-        let avail = self.available_for_sale(item);
-        if reduce > avail + 1e-9 {
-            return Err(format!(
-                "لا يمكن تنفيذ ذلك: سيصبح رصيد «{}» سالبًا (المتاح في المخزن: {})",
-                it.name,
-                fmt_qty(avail.max(0.0))
-            ));
-        }
-        Ok(())
+        check_purchase_reduction(&self.db, item, reduce)
     }
 
     fn remember_price(&mut self, item: u32, price: f64) {
-        if let Some(it) = self.db.items.iter_mut().find(|i| i.id == item) {
-            // الأصناف الخدمية (بدون كمية) مبنحفظش لها سعر
-            if !it.service {
-                it.last_price = Some(price);
-            }
-        }
+        remember_price(&mut self.db, item, price);
     }
 
     // آخر سعر شراء للصنف: المحفوظ، وإلا من أحدث فاتورة شراء
     fn last_purchase_price(&self, uid: u32) -> Option<f64> {
-        let it = self.db.items.iter().find(|i| i.id == uid)?;
-        if it.service {
-            return None;
-        }
-        if it.last_price.is_some() {
-            return it.last_price;
-        }
-        self.db
-            .invoices
-            .iter()
-            .filter(|i| i.kind == 0)
-            .filter_map(|i| {
-                let d = parse_date(&i.date)?;
-                let l = i.lines.iter().rev().find(|l| l.item == uid)?;
-                Some(((d, i.no), l.price))
-            })
-            .max_by_key(|(k, _)| *k)
-            .map(|(_, p)| p)
+        last_purchase_price(&self.db, uid)
     }
 
     // الملء التلقائي لخانة السعر في فاتورة الشراء (كل الأصناف ما عدا الخدمية).
@@ -1267,18 +1156,7 @@ impl App {
 
     // ---- الفواتير ----
     fn delete_invoice(&mut self) -> Result<(), String> {
-        {
-            let inv = &self.db.invoices[self.cur];
-            if inv.kind == 0 && inv.saved {
-                let mut per: HashMap<u32, f64> = HashMap::new();
-                for l in &inv.lines {
-                    *per.entry(l.item).or_insert(0.0) += l.qty;
-                }
-                for (item, q) in per {
-                    self.check_purchase_reduction(item, q)?;
-                }
-            }
-        }
+        invoice_removal_checks(&self.db, self.cur)?;
         let (kind, no) = (self.db.invoices[self.cur].kind, self.db.invoices[self.cur].no);
         self.undo.retain(|(k, n, _)| !(*k == kind && *n == no));
         let pos = self
@@ -1307,16 +1185,7 @@ impl App {
     }
 
     fn save_invoice(&mut self) -> Result<(), String> {
-        let inv = &self.db.invoices[self.cur];
-        if inv.lines.is_empty() {
-            return Err("الفاتورة فاضية".into());
-        }
-        if inv.account.is_none() {
-            return Err("اختر الحساب".into());
-        }
-        if inv.treasury.is_none() {
-            return Err("اختر الخزينة".into());
-        }
+        save_checks(&self.db, self.cur)?;
         self.inv().saved = true;
         let kind = self.kind;
         self.ensure_draft(kind);

@@ -269,3 +269,134 @@ body {
 .dialog-actions .primary:hover { background: var(--green-dark); }
 .dialog-actions .danger { color: var(--danger); border-color: #e7c9c5; }
 .dialog-actions .danger:hover { background: var(--danger-soft); }
+
+/* ====================== التبويب الثاني: الفاتورة ====================== */
+
+[hidden] { display: none !important; }
+
+.invoice {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  min-height: 0;
+}
+
+.inv-head {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.inv-fields { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+
+.fld { display: flex; flex-direction: column; gap: 4px; min-width: 160px; }
+.fld.grow { flex: 1; min-width: 200px; }
+.fld.w-xs { min-width: 80px; width: 80px; }
+.fld.w-sm { min-width: 120px; width: 140px; }
+.fld span { font-size: 12px; color: var(--muted); }
+.fld input, .fld select {
+  font: inherit;
+  font-size: 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-alt);
+  color: var(--ink);
+}
+.fld input:focus, .fld select:focus {
+  outline: none;
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px var(--green-soft);
+}
+.fld input[readonly] { color: var(--muted); background: var(--bg); }
+
+.inv-nav { display: flex; align-items: center; gap: 6px; }
+.spacer { flex: 1; }
+.pos { font-size: 13px; color: var(--muted); padding: 0 6px; }
+.pill {
+  font-size: 12px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--green-soft);
+  color: var(--green-dark);
+}
+
+.inv-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.inv-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.inv-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-alt);
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 13px;
+  text-align: right;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.inv-table th.c-num, .inv-table td.c-num { text-align: left; width: 110px; }
+.inv-table th.c-item { width: auto; }
+.inv-table tbody tr { border-bottom: 1px solid #f0eee5; cursor: pointer; }
+.inv-table tbody tr:nth-child(even) { background: #faf9f4; }
+.inv-table tbody tr:hover { background: var(--green-soft); }
+.inv-table td { padding: 10px 12px; }
+.inv-table td.c-item { font-weight: 600; }
+
+.inv-empty { padding: 28px; text-align: center; color: var(--muted); font-size: 14px; }
+
+.inv-add {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+}
+
+.inv-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+}
+.total-label { font-size: 13px; color: var(--muted); }
+.total-value { font-size: 20px; font-weight: 800; color: var(--green-dark); }
+
+.btn-primary, .btn-ghost, .btn-danger {
+  font: inherit;
+  font-size: 14px;
+  padding: 9px 16px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.btn-primary { background: var(--green); color: #fff; font-weight: 700; }
+.btn-primary:hover:not(:disabled) { background: var(--green-dark); }
+.btn-primary:disabled { background: #cfd9d2; cursor: default; }
+.btn-ghost { background: var(--surface); border-color: var(--border); color: var(--ink); }
+.btn-ghost:hover:not(:disabled) { background: var(--surface-alt); }
+.btn-ghost:disabled { color: #b6b1a4; cursor: default; }
+.btn-danger { background: var(--danger-soft); color: var(--danger); border-color: #f0d3cf; }
+.btn-danger:hover { background: #f7ddd9; }
+.tall { padding: 9px 20px; }
+
+.dialog-note { font-size: 13px; color: var(--muted); margin-bottom: 12px; }
+.dialog-error:empty { display: none; }
+

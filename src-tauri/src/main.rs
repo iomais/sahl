@@ -5,7 +5,8 @@
 
 use std::sync::Mutex;
 
-use sahl_core::store::{ListsDto, Store};
+use sahl_core::invoice::InvoiceView;
+use sahl_core::store::{ItemInfoDto, ListsDto, Store};
 use tauri::State;
 
 struct AppState(Mutex<Store>);
@@ -101,6 +102,85 @@ fn delete_sub(state: State<AppState>, account: usize, sub: i32) -> Result<ListsD
     lock(&state)?.delete_sub(account, sub)
 }
 
+// ---------- الفواتير ----------
+
+#[tauri::command]
+fn inv_view(state: State<AppState>) -> Result<InvoiceView, String> {
+    Ok(lock(&state)?.inv_view())
+}
+
+#[tauri::command]
+fn item_info(state: State<AppState>, item: u32) -> Result<Option<ItemInfoDto>, String> {
+    Ok(lock(&state)?.item_info(item))
+}
+
+// الصفر معناه "مفيش اختيار" في الحساب الفرعي / الخزينة
+#[tauri::command]
+fn inv_set_header(
+    state: State<AppState>,
+    date: String,
+    account: u32,
+    sub: u32,
+    treasury: u32,
+    notes: String,
+) -> Result<InvoiceView, String> {
+    let acc = if account == 0 { Some(None) } else { Some(Some(account)) };
+    let sb = if sub == 0 { Some(None) } else { Some(Some(sub)) };
+    let tr = if treasury == 0 { Some(None) } else { Some(Some(treasury)) };
+    let d = if date.trim().is_empty() { None } else { Some(date) };
+    lock(&state)?.inv_set_header(d, acc, sb, tr, Some(notes))
+}
+
+#[tauri::command]
+fn inv_add_line(
+    state: State<AppState>,
+    item: u32,
+    qty: String,
+    price: String,
+) -> Result<InvoiceView, String> {
+    lock(&state)?.inv_add_line(item, qty, price)
+}
+
+#[tauri::command]
+fn inv_edit_line(
+    state: State<AppState>,
+    row: usize,
+    qty: String,
+    price: String,
+) -> Result<InvoiceView, String> {
+    lock(&state)?.inv_edit_line(row, qty, price)
+}
+
+#[tauri::command]
+fn inv_delete_line(state: State<AppState>, row: usize) -> Result<InvoiceView, String> {
+    lock(&state)?.inv_delete_line(row)
+}
+
+#[tauri::command]
+fn inv_undo(state: State<AppState>) -> Result<InvoiceView, String> {
+    lock(&state)?.inv_undo()
+}
+
+#[tauri::command]
+fn inv_save(state: State<AppState>) -> Result<InvoiceView, String> {
+    lock(&state)?.inv_save()
+}
+
+#[tauri::command]
+fn inv_delete(state: State<AppState>) -> Result<InvoiceView, String> {
+    lock(&state)?.inv_delete()
+}
+
+#[tauri::command]
+fn inv_go(state: State<AppState>, dir: i32) -> Result<InvoiceView, String> {
+    lock(&state)?.inv_go(dir)
+}
+
+#[tauri::command]
+fn inv_switch_kind(state: State<AppState>, kind: u8) -> Result<InvoiceView, String> {
+    lock(&state)?.inv_switch_kind(kind)
+}
+
 fn main() {
     let store = match Store::open() {
         Ok(s) => s,
@@ -120,7 +200,9 @@ fn main() {
         .manage(AppState(Mutex::new(store)))
         .invoke_handler(tauri::generate_handler![
             lists, add_entry, rename_entry, reorder_entry, delete_entry, save_item, save_person,
-            add_sub, rename_sub, reorder_sub, delete_sub
+            add_sub, rename_sub, reorder_sub, delete_sub,
+            inv_view, item_info, inv_set_header, inv_add_line, inv_edit_line, inv_delete_line,
+            inv_undo, inv_save, inv_delete, inv_go, inv_switch_kind
         ])
         .run(tauri::generate_context!());
 

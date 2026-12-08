@@ -56,3 +56,13 @@ pub fn fmt_money(x: f64) -> String {
 pub fn digits_only(s: &str) -> String {
     norm_digits(s).chars().filter(|c| c.is_ascii_digit()).collect()
 }
+
+// يقبل الأرقام العربية، وفواصل الآلاف (1,000,000)، والفاصلة العشرية (. أو ٫)
+pub fn parse_num(s: &str) -> Option<f64> {
+    let t: String = norm_digits(s)
+        .chars()
+        .filter(|c| !matches!(c, ',' | '\u{066c}' | '\u{060c}'))
+        .map(|c| if c == '\u{066b}' { '.' } else { c })
+        .collect();
+    t.parse::<f64>().ok().filter(|v| v.is_finite())
+}

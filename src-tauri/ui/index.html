@@ -12,22 +12,78 @@
       <span class="brand-sub">برنامج المحاسبة</span>
     </div>
     <nav class="tabs">
-      <button class="tab active">الأصناف والحسابات والخزائن</button>
-      <button class="tab" disabled>فاتورة الشراء</button>
+      <button class="tab active" data-tab="0">الأصناف والحسابات والخزائن</button>
+      <button class="tab" data-tab="1">فاتورة الشراء</button>
       <button class="tab" disabled>الخزينة</button>
       <button class="tab" disabled>حركة المخزن</button>
-      <button class="tab" disabled>فاتورة البيع</button>
+      <button class="tab" data-tab="4">فاتورة البيع</button>
       <button class="tab" disabled>المركز المالي</button>
     </nav>
   </header>
 
   <main class="page">
     <section class="columns" id="columns"></section>
+
+    <section class="invoice" id="view-invoice" hidden>
+      <div class="inv-head">
+        <div class="inv-fields">
+          <label class="fld w-sm"><span>رقم الفاتورة</span><input id="inv-no" readonly /></label>
+          <label class="fld w-sm"><span>التاريخ</span><input id="inv-date" /></label>
+          <label class="fld"><span>الحساب</span><select id="inv-account"></select></label>
+          <label class="fld"><span>الحساب الفرعي</span><select id="inv-sub"></select></label>
+          <label class="fld"><span>الخزينة</span><select id="inv-treasury"></select></label>
+          <label class="fld grow"><span>ملاحظات</span><input id="inv-notes" /></label>
+        </div>
+        <div class="inv-nav">
+          <span id="inv-saved" class="pill" hidden>محفوظة</span>
+          <span class="spacer"></span>
+          <button class="btn-ghost" data-go="0">الأولى</button>
+          <button class="btn-ghost" data-go="1">السابق</button>
+          <span id="inv-pos" class="pos">—</span>
+          <button class="btn-ghost" data-go="2">التالي</button>
+          <button class="btn-ghost" data-go="3">الأخيرة</button>
+        </div>
+      </div>
+
+      <div class="inv-body">
+        <table class="inv-table">
+          <thead>
+            <tr>
+              <th class="c-num">#</th>
+              <th class="c-item">الصنف</th>
+              <th class="c-num">الكمية</th>
+              <th class="c-num">السعر</th>
+              <th class="c-num">الإجمالي</th>
+              <th class="c-num">المخزون</th>
+            </tr>
+          </thead>
+          <tbody id="inv-lines"></tbody>
+        </table>
+        <div class="inv-empty" id="inv-empty">مفيش أصناف في الفاتورة — اكتب كود الصنف تحت وأضفه</div>
+      </div>
+
+      <div class="inv-add">
+        <label class="fld w-xs"><span>الكود</span><input id="add-code" inputmode="numeric" /></label>
+        <label class="fld grow"><span>الصنف</span><select id="add-pick"></select></label>
+        <label class="fld w-xs"><span>الكمية</span><input id="add-qty" inputmode="decimal" /></label>
+        <label class="fld w-sm"><span>السعر</span><input id="add-price" inputmode="decimal" /></label>
+        <button class="btn-primary tall" id="add-line">إضافة</button>
+      </div>
+
+      <div class="inv-foot">
+        <span class="total-label">إجمالي الفاتورة</span>
+        <span class="total-value" id="inv-total">0</span>
+        <span class="spacer"></span>
+        <button class="btn-ghost" id="inv-undo">تراجع</button>
+        <button class="btn-danger" id="inv-delete">حذف الفاتورة</button>
+        <button class="btn-primary" id="inv-save">حفظ الفاتورة</button>
+      </div>
+    </section>
   </main>
 
   <footer class="statusbar">
     <span id="status" class="status"></span>
-    <span class="hint">اسحب العنصر لتغيير ترتيبه أو إلى السلة لحذفه • اضغط على صنف أو حساب أو شخص لتعديله</span>
+    <span class="hint" id="hint">اسحب العنصر لتغيير ترتيبه أو إلى السلة لحذفه • اضغط على صنف أو حساب أو شخص لتعديله</span>
   </footer>
 
   <div class="trash" id="trash" hidden>
@@ -40,5 +96,6 @@
   </div>
 
   <script src="app.js"></script>
+  <script src="invoice.js"></script>
 </body>
 </html>

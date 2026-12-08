@@ -6,6 +6,7 @@ use std::fs;
 use serde::Serialize;
 
 use crate::db::{db_has_data, load_db, open_db, save_db};
+use crate::invoice::{available_for_sale, item_code, last_purchase_price, stock, InvSession, InvoiceView};
 use crate::lists::{self, kind_from_str};
 use crate::model::*;
 use crate::paths::{db_path, legacy_json_path};
@@ -14,6 +15,7 @@ use crate::settings::{load_settings, NamesFile};
 pub struct Store {
     pub db: Db,
     pub settings: Settings,
+    pub sess: InvSession,
     conn: rusqlite::Connection,
 }
 
@@ -90,10 +92,13 @@ impl Store {
                 .unwrap_or_default()
         };
         db.migrate();
+        let settings = load_settings();
+        // فتح جلسة الفواتير: بتضمن وجود مسودة شراء ومسودة بيع وظبط الافتراضيات
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let sess = InvSession::open(&mut db, &today);
         save_db(&conn, &db)
             .map_err(|e| format!("تعذّر حفظ قاعدة البيانات في:\n{}\n\n{}", path.display(), e))?;
-        let settings = load_settings();
-        Ok(Store { db, settings, conn })
+        Ok(Store { db, settings, sess, conn })
     }
 
     pub fn persist(&self) -> Result<(), String> {
@@ -297,5 +302,101 @@ impl Store {
                 })
                 .collect(),
         })
+    }
+}
+
+// ====================== الفواتير (التبويب الثاني) ======================
+
+#[derive(Serialize, Clone)]
+pub struct ItemInfoDto {
+    pub id: u32,
+    pub name: String,
+    pub service: bool,
+    pub code: usize,
+    pub stock: f64,
+    pub available: f64,
+    pub last_price: Option<f64>,
+    pub price_text: String,
+}
+
+impl Store {
+    pub fn inv_view(&self) -> InvoiceView {
+        self.sess.view(&self.db)
+    }
+
+    pub fn item_info(&self, item: u32) -> Option<ItemInfoDto> {
+        let it = self.db.items.iter().find(|i| i.id == item)?;
+        let last = last_purchase_price(&self.db, item);
+        Some(ItemInfoDto {
+            id: it.id,
+            name: it.name.clone(),
+            service: it.service,
+            code: item_code(&self.db, it.id),
+            stock: stock(&self.db, it.id),
+            available: available_for_sale(&self.db, it.id),
+            last_price: last,
+            price_text: last.map(crate::text::fmt_money).unwrap_or_default(),
+        })
+    }
+
+    pub fn inv_set_header(
+        &mut self,
+        date: Option<String>,
+        account: Option<Option<u32>>,
+        sub: Option<Option<u32>>,
+        treasury: Option<Option<u32>>,
+        notes: Option<String>,
+    ) -> Result<InvoiceView, String> {
+        self.sess
+            .set_header(&mut self.db, date, account, sub, treasury, notes)?;
+        self.persist()?;
+        Ok(self.sess.view(&self.db))
+    }
+
+    pub fn inv_add_line(&mut self, item: u32, qty: String, price: String) -> Result<InvoiceView, String> {
+        self.sess.add_line(&mut self.db, item, &qty, &price)?;
+        self.persist()?;
+        Ok(self.sess.view(&self.db))
+    }
+
+    pub fn inv_edit_line(&mut self, row: usize, qty: String, price: String) -> Result<InvoiceView, String> {
+        self.sess.apply_edit(&mut self.db, row, &qty, &price)?;
+        self.persist()?;
+        Ok(self.sess.view(&self.db))
+    }
+
+    pub fn inv_delete_line(&mut self, row: usize) -> Result<InvoiceView, String> {
+        self.sess.delete_line(&mut self.db, row)?;
+        self.persist()?;
+        Ok(self.sess.view(&self.db))
+    }
+
+    pub fn inv_undo(&mut self) -> Result<InvoiceView, String> {
+        self.sess.undo(&mut self.db)?;
+        self.persist()?;
+        Ok(self.sess.view(&self.db))
+    }
+
+    pub fn inv_save(&mut self) -> Result<InvoiceView, String> {
+        self.sess.save(&mut self.db)?;
+        self.persist()?;
+        Ok(self.sess.view(&self.db))
+    }
+
+    pub fn inv_delete(&mut self) -> Result<InvoiceView, String> {
+        self.sess.delete_invoice(&mut self.db)?;
+        self.persist()?;
+        Ok(self.sess.view(&self.db))
+    }
+
+    pub fn inv_go(&mut self, dir: i32) -> Result<InvoiceView, String> {
+        self.sess.go(&self.db, dir);
+        Ok(self.sess.view(&self.db))
+    }
+
+    pub fn inv_switch_kind(&mut self, kind: u8) -> Result<InvoiceView, String> {
+        self.sess.switch_kind(&mut self.db, kind);
+        self.persist()?;
+        Ok(self.sess.view(&self.db))
     }
 }
