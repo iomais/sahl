@@ -1,0 +1,37 @@
+name: build-windows
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('src-tauri/Cargo.lock', 'core/Cargo.lock') }}
+
+      - name: Build Tauri shell
+        run: cargo build --release --manifest-path src-tauri/Cargo.toml
+
+      - name: List output
+        run: dir src-tauri\target\release
+
+      - name: Upload exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: sahl-windows
+          path: src-tauri/target/release/sahl_desktop.exe
+          if-no-files-found: error
