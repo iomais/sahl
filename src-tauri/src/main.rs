@@ -439,6 +439,78 @@ fn db_reset(state: State<AppState>) -> Result<String, String> {
     Ok("تمت التهيئة: البرنامج يبدأ الآن من جديد".to_string())
 }
 
+// ---------- تحديث البرنامج: حزمة ملفات جاهزة (مفيش Rust ولا build على جهازه) ----------
+
+#[tauri::command]
+fn update_run(app: tauri::AppHandle, state: State<AppState>) -> Result<String, String> {
+    let Some(zip) = rfd::FileDialog::new()
+        .set_title("ملف التحديث")
+        .add_filter("حزمة التحديث", &["zip"])
+        .pick_file()
+    else {
+        return Ok(String::new()); // المستخدم ألغى
+    };
+
+    let app_dir = sahl_core::update::exe_dir().ok_or("تعذّر تحديد مجلد البرنامج")?;
+    let exe_name = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.file_name().map(|n| n.to_string_lossy().to_string()))
+        .ok_or("تعذّر تحديد ملف التشغيل")?;
+
+    let staging = std::env::temp_dir().join("sahl_update_staging");
+    let pkg = sahl_core::update::read_package(&zip, &staging)?;
+    let files = sahl_core::update::plan_package(&app_dir, &pkg)?;
+
+    let mut list = String::new();
+    for (_, rel) in files.iter().take(20) {
+        list.push_str("- ");
+        list.push_str(rel);
+        list.push('\n');
+    }
+    if files.len() > 20 {
+        list.push_str(&format!("... و{} ملف كمان\n", files.len() - 20));
+    }
+    let ver = if pkg.version.is_empty() {
+        String::new()
+    } else {
+        format!("الإصدار الجديد: {}\n\n", pkg.version)
+    };
+    let sure = rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Info)
+        .set_title("تحديث البرنامج")
+        .set_description(format!(
+            "{}الملفات اللي هتتغير ({}):\n\n{}\nالبرنامج هيقفل ويفتح تاني لوحده. لو حصلت مشكلة بيرجع كل حاجة زي ما كانت.\n\nهل تريد المتابعة؟",
+            ver,
+            files.len(),
+            list
+        ))
+        .set_buttons(rfd::MessageButtons::YesNo)
+        .show();
+    if sure != rfd::MessageDialogResult::Yes {
+        return Ok(String::new());
+    }
+
+    // نسيب البيانات قبل ما نستبدل ملف التشغيل
+    drop(lock(&state)?);
+    let backup = sahl_core::update::apply_package(&app_dir, &files, &exe_name)?;
+
+    // تشغيل النسخة الجديدة، وبعدين نقفل القديمة
+    match std::process::Command::new(app_dir.join(&exe_name)).spawn() {
+        Ok(_) => {
+            sahl_core::update::cleanup(&backup);
+            app.exit(0);
+            Ok(String::new())
+        }
+        Err(e) => {
+            let _ = backup.rollback();
+            Err(format!(
+                "الملفات اتغيرت بس تعذّر تشغيل النسخة الجديدة، فرجعت كل حاجة زي ما كانت: {}",
+                e
+            ))
+        }
+    }
+}
+
 fn main() {
     let store = match Store::open() {
         Ok(s) => s,
@@ -465,7 +537,7 @@ fn main() {
             stock_view, recon_view, recon_toggle, recon_set_name, recon_set_amount,
             recon_set_field, recon_add, recon_remove,
             export_stock_xlsx, export_statement_xlsx, db_export, db_import,
-            names_export, names_import, reset_state, db_reset
+            names_export, names_import, reset_state, db_reset, update_run
         ])
         .run(tauri::generate_context!());
 

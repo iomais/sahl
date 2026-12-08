@@ -1,5 +1,5 @@
-// سهل — نافذة الإعدادات: ملف الأسماء (تصدير/استيراد) وتهيئة البرنامج.
-// النسخ الاحتياطي والاستعادة في الشريط العلوي. الحسابات كلها في sahl_core.
+// سهل — نافذة الإعدادات: ملف الأسماء، النسخ الاحتياطي، تحديث البرنامج، والتهيئة.
+// كل الحسابات في sahl_core؛ الملف ده عرض وتفاعل فقط.
 
 async function settingsRun(cmd, reload) {
   try {
@@ -24,6 +24,20 @@ function settingsButton(label, cls, onClick, disabled) {
   return b;
 }
 
+function settingsRow(buttons) {
+  const row = document.createElement('div');
+  row.className = 'dialog-actions';
+  buttons.forEach((b) => row.appendChild(b));
+  return row;
+}
+
+function settingsNote(text) {
+  const p = document.createElement('p');
+  p.className = 'dlg-note';
+  p.textContent = text;
+  return p;
+}
+
 async function openSettings(message) {
   let st = [false, false];
   try {
@@ -38,53 +52,43 @@ async function openSettings(message) {
   h.textContent = 'الإعدادات';
   box.appendChild(h);
 
-  const note = document.createElement('p');
-  note.className = 'dlg-note';
-  note.textContent = 'ملف الأسماء بيصدّر الأصناف والحسابات والخزائن والأشخاص بس، من غير فواتير ولا حركات.';
-  box.appendChild(note);
-
-  const row1 = document.createElement('div');
-  row1.className = 'dialog-actions';
-  row1.append(
-    settingsButton('تصدير الأسماء', '', () => settingsRun('names_export', false)),
-    settingsButton('استيراد الأسماء', '', () => settingsRun('names_import', true))
+  box.appendChild(settingsNote('ملف الأسماء بيصدّر الأصناف والحسابات والخزائن والأشخاص بس، من غير فواتير ولا حركات.'));
+  box.append(
+    settingsRow([
+      settingsButton('تصدير الأسماء', '', () => settingsRun('names_export', false)),
+      settingsButton('استيراد الأسماء', '', () => settingsRun('names_import', true)),
+    ])
   );
-  box.appendChild(row1);
 
-  const row2 = document.createElement('div');
-  row2.className = 'dialog-actions';
-  row2.append(
-    settingsButton('نسخة احتياطية', '', () => settingsRun('db_export', false)),
-    settingsButton('استعادة نسخة', '', () => settingsRun('db_import', true))
+  box.appendChild(settingsNote('النسخة الاحتياطية ملف كامل لقاعدة البيانات، والاستعادة بتستبدل كل البيانات الحالية.'));
+  box.append(
+    settingsRow([
+      settingsButton('نسخة احتياطية', '', () => settingsRun('db_export', false)),
+      settingsButton('استعادة نسخة', '', () => settingsRun('db_import', true)),
+    ])
   );
-  box.appendChild(row2);
+
+  box.appendChild(
+    settingsNote('التحديث: اختار ملف الحزمة اللي وصلّك. البرنامج بيستبدل الملفات اللي اتغيرت بس، ويقفل ويفتح تاني لوحده.')
+  );
+  box.append(settingsRow([settingsButton('تحديث البرنامج', '', () => settingsRun('update_run', false))]));
 
   const ready = !!st[0] && !!st[1];
-  const hint = document.createElement('p');
-  hint.className = 'dlg-note';
-  hint.textContent = ready
-    ? 'التهيئة مسموحة: الأسماء وقاعدة البيانات اتصدّروا.'
-    : 'التهيئة مسموحة بعد تصدير ملف الأسماء ونسخة من قاعدة البيانات.';
-  box.appendChild(hint);
-
-  const row3 = document.createElement('div');
-  row3.className = 'dialog-actions';
-  row3.appendChild(
-    settingsButton('تهيئة البرنامج (مسح كل البيانات)', 'danger', () => settingsRun('db_reset', true), !ready)
+  box.appendChild(
+    settingsNote(
+      ready
+        ? 'التهيئة مسموحة: الأسماء وقاعدة البيانات اتصدّروا.'
+        : 'التهيئة مسموحة بعد تصدير ملف الأسماء ونسخة من قاعدة البيانات.'
+    )
   );
-  box.appendChild(row3);
+  box.append(
+    settingsRow([
+      settingsButton('تهيئة البرنامج (مسح كل البيانات)', 'danger', () => settingsRun('db_reset', true), !ready),
+    ])
+  );
 
-  if (message) {
-    const ok = document.createElement('p');
-    ok.className = 'dlg-note';
-    ok.textContent = message;
-    box.appendChild(ok);
-  }
-
-  const row4 = document.createElement('div');
-  row4.className = 'dialog-actions';
-  row4.appendChild(settingsButton('إغلاق', 'primary', () => closeDialog()));
-  box.appendChild(row4);
+  if (message) box.appendChild(settingsNote(message));
+  box.append(settingsRow([settingsButton('إغلاق', 'primary', () => closeDialog())]));
 
   el('backdrop').hidden = false;
 }

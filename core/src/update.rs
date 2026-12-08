@@ -226,8 +226,9 @@ pub fn plan_update(project: &Path, staged: &[(PathBuf, String)]) -> Result<Vec<(
 
 pub struct Backup {
     pub dir: PathBuf,
-    backed: Vec<(PathBuf, PathBuf)>, // (الأصلي، النسخة)
-    created: Vec<PathBuf>,           // ملفات جديدة مكنتش موجودة
+    backed: Vec<(PathBuf, PathBuf)>,  // (الأصلي، النسخة)
+    created: Vec<PathBuf>,            // ملفات جديدة مكنتش موجودة
+    renamed: Vec<(PathBuf, PathBuf)>, // (الأصلي، الاسم المؤقت) — لملف التشغيل
 }
 
 impl Backup {
@@ -241,6 +242,17 @@ impl Backup {
         }
         for c in &self.created {
             let _ = fs::remove_file(c);
+        }
+        // ملف التشغيل: لو رجع من النسخة الاحتياطية نمسح المؤقت، وإلا نرجّعه لاسمه
+        for (orig, tmp) in &self.renamed {
+            if !tmp.exists() {
+                continue;
+            }
+            if orig.exists() {
+                let _ = fs::remove_file(tmp);
+            } else if let Err(e) = fs::rename(tmp, orig) {
+                errs.push(format!("تعذّر إرجاع ملف التشغيل: {}", e));
+            }
         }
         if errs.is_empty() {
             Ok(())
@@ -270,7 +282,7 @@ pub fn apply_files(project: &Path, files: &[(PathBuf, String)]) -> Result<Backup
             created.push(dest);
         }
     }
-    let backup = Backup { dir, backed, created };
+    let backup = Backup { dir, backed, created, renamed: Vec::new() };
     for (src, rel) in files {
         let dest = project.join(rel);
         if let Some(p) = dest.parent() {
@@ -282,6 +294,224 @@ pub fn apply_files(project: &Path, files: &[(PathBuf, String)]) -> Result<Backup
         }
     }
     Ok(backup)
+}
+
+
+// ====================== تحديث الحزمة الجاهزة (ملفات مبنية، مش سورس) ======================
+//
+// الحزمة: ملف zip فيه الملفات الجاهزة (exe / dll / ملفات الواجهة) + اختياري manifest.json
+// فيه {"version": "1.2.3", "files": ["sahl_desktop.exe", "ui/index.html", ...]}.
+// البرنامج بيقارن الملفات باللي عنده، بياخد نسخة احتياطية، بيستبدل، ولو أي حاجة فشلت
+// بيرجّع كل حاجة زي ما كانت. ملف التشغيل نفسه بيتعمل له rename قبل الاستبدال لأن
+// الويندوز بيمنع الكتابة فوق ملف شغّال، بس بيسمح بإعادة تسميته.
+
+#[derive(Default)]
+pub struct Package {
+    pub dir: PathBuf,               // مكان فك الحزمة
+    pub version: String,            // من manifest لو موجود
+    pub files: Vec<String>,         // مسارات نسبية بفاصل /
+}
+
+#[derive(serde::Deserialize)]
+struct Manifest {
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    files: Vec<String>,
+}
+
+// مسار آمن جوه مجلد (ممنوع الخروج بره)
+fn safe_rel(rel: &str) -> Option<String> {
+    let rel = rel.replace('\\', "/");
+    let mut parts: Vec<&str> = Vec::new();
+    for p in rel.split('/') {
+        if p.is_empty() || p == "." {
+            continue;
+        }
+        if p == ".." {
+            return None;
+        }
+        parts.push(p);
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("/"))
+    }
+}
+
+// كل ملفات الحزمة (مش سورس بس): exe وdll وصور وhtml وjson…
+fn walk_all(dir: &Path, base: &Path, depth: u32, out: &mut Vec<String>) {
+    if depth > 12 {
+        return;
+    }
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            walk_all(&p, base, depth + 1, out);
+        } else if let Ok(rel) = p.strip_prefix(base) {
+            let rel = rel
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().to_string())
+                .collect::<Vec<_>>()
+                .join("/");
+            if let Some(rel) = safe_rel(&rel) {
+                out.push(rel);
+            }
+        }
+    }
+}
+
+// فك حزمة التحديث في مجلد مؤقت وقراءة محتواها
+pub fn read_package(zip_path: &Path, staging: &Path) -> Result<Package, String> {
+    if staging.exists() {
+        let _ = fs::remove_dir_all(staging);
+    }
+    fs::create_dir_all(staging).map_err(|e| format!("تعذّر تجهيز مجلد التحديث: {}", e))?;
+    let f = fs::File::open(zip_path).map_err(|e| format!("تعذّر فتح ملف التحديث: {}", e))?;
+    let mut ar = zip::ZipArchive::new(f).map_err(|e| format!("ملف التحديث غير صالح (لازم zip): {}", e))?;
+    for i in 0..ar.len() {
+        let mut entry = ar.by_index(i).map_err(|e| format!("تعذّر قراءة الحزمة: {}", e))?;
+        let Some(name) = entry.enclosed_name() else { continue };
+        let rel = name
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().to_string())
+            .collect::<Vec<_>>()
+            .join("/");
+        let Some(rel) = safe_rel(&rel) else { continue };
+        let out = staging.join(&rel);
+        if entry.is_dir() {
+            fs::create_dir_all(&out).map_err(|e| format!("تعذّر إنشاء مجلد: {}", e))?;
+            continue;
+        }
+        if let Some(p) = out.parent() {
+            fs::create_dir_all(p).map_err(|e| format!("تعذّر إنشاء مجلد: {}", e))?;
+        }
+        let mut o = fs::File::create(&out).map_err(|e| format!("تعذّر كتابة ملف: {}", e))?;
+        std::io::copy(&mut entry, &mut o).map_err(|e| format!("تعذّر فك الضغط: {}", e))?;
+    }
+    let mut files: Vec<String> = Vec::new();
+    walk_all(staging, staging, 0, &mut files);
+    if files.is_empty() {
+        return Err("الحزمة فاضية".into());
+    }
+    let mut version = String::new();
+    if let Ok(text) = fs::read_to_string(staging.join("manifest.json")) {
+        if let Ok(m) = serde_json::from_str::<Manifest>(&text) {
+            version = m.version;
+            if !m.files.is_empty() {
+                let listed: Vec<String> = m.files.iter().filter_map(|f| safe_rel(f)).collect();
+                if !listed.is_empty() {
+                    files = listed;
+                }
+            }
+        }
+    }
+    // الـ manifest مش ملف بيتنسخ، هو بيوصف بس
+    files.retain(|f| f != "manifest.json");
+    Ok(Package { dir: staging.to_path_buf(), version, files })
+}
+
+fn same_bytes(a: &Path, b: &Path) -> bool {
+    match (fs::read(a), fs::read(b)) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => false,
+    }
+}
+
+// الملفات اللي فعلاً هتتغير (الباقي زي ما هو)
+pub fn plan_package(app_dir: &Path, pkg: &Package) -> Result<Vec<(PathBuf, String)>, String> {
+    let mut out = Vec::new();
+    for rel in &pkg.files {
+        let src = pkg.dir.join(rel);
+        if !src.is_file() {
+            continue;
+        }
+        let dest = app_dir.join(rel);
+        if dest.is_file() && same_bytes(&src, &dest) {
+            continue; // نفس الملف: مش محتاج يتغير
+        }
+        out.push((src, rel.clone()));
+    }
+    if out.is_empty() {
+        return Err("مفيش أي ملف اتغير: البرنامج محدّث بالفعل".into());
+    }
+    Ok(out)
+}
+
+// استبدال ملف التشغيل: rename للأساسي ثم نسخ الجديد مكانه
+pub fn swap_exe(exe_path: &Path) -> Result<PathBuf, String> {
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let old = exe_path.with_extension(format!("old-{}", stamp));
+    fs::rename(exe_path, &old).map_err(|e| format!("تعذّر تجهيز ملف التشغيل القديم: {}", e))?;
+    Ok(old)
+}
+
+
+// تطبيق حزمة جاهزة: نسخة احتياطية، ثم استبدال كل الملفات، وملف التشغيل
+// بيتعمل له rename الأول (الويندوز بيمنع الكتابة فوق ملف شغّال).
+pub fn apply_package(
+    app_dir: &Path,
+    files: &[(PathBuf, String)],
+    exe_rel: &str,
+) -> Result<Backup, String> {
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let dir = app_dir.join("update_backup").join(&stamp);
+    let mut backed: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut created: Vec<PathBuf> = Vec::new();
+    let mut renamed: Vec<(PathBuf, PathBuf)> = Vec::new();
+
+    for (_, rel) in files {
+        let dest = app_dir.join(rel);
+        if dest.is_file() {
+            let b = dir.join(rel);
+            if let Some(p) = b.parent() {
+                fs::create_dir_all(p).map_err(|e| format!("تعذّر عمل نسخة احتياطية: {}", e))?;
+            }
+            fs::copy(&dest, &b).map_err(|e| format!("تعذّر عمل نسخة احتياطية: {}", e))?;
+            backed.push((dest, b));
+        } else {
+            created.push(dest);
+        }
+    }
+    let mut backup = Backup { dir, backed, created, renamed: Vec::new() };
+
+    for (src, rel) in files {
+        let dest = app_dir.join(rel);
+        if let Some(p) = dest.parent() {
+            fs::create_dir_all(p).map_err(|e| format!("تعذّر إنشاء مجلد: {}", e))?;
+        }
+        // ملف التشغيل الشغّال: rename ثم نسخ الجديد مكانه
+        if rel == exe_rel && dest.is_file() {
+            match swap_exe(&dest) {
+                Ok(old) => backup.renamed.push((dest.clone(), old)),
+                Err(e) => {
+                    let _ = backup.rollback();
+                    return Err(e);
+                }
+            }
+        }
+        if let Err(e) = fs::copy(src, &dest) {
+            let _ = backup.rollback();
+            return Err(format!("تعذّر نسخ الملف «{}»: {}", rel, e));
+        }
+    }
+    Ok(backup)
+}
+
+// بعد نجاح التحديث: امسح ملف التشغيل القديم ومجلد النسخة (اختياري)
+pub fn cleanup(backup: &Backup) {
+    for (_, tmp) in &backup.renamed {
+        let _ = fs::remove_file(tmp);
+    }
+}
+
+// مجلد البرنامج الحالي (اللي فيه ملف التشغيل)
+pub fn exe_dir() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|p| p.to_path_buf()))
 }
 
 #[cfg(test)]
@@ -340,6 +570,57 @@ mod tests {
         backup.rollback().unwrap();
         assert_eq!(fs::read_to_string(project.join("src/main.rs")).unwrap(), "old main\n");
         assert!(!project.join("src/added.rs").exists());
+    }
+
+
+    // حزمة جاهزة: المقارنة بتسيب الملف اللي زي ما هو، والتطبيق بيستبدل الباقي
+    #[test]
+    fn package_plan_skips_unchanged_files() {
+        let root = tmp("pkg");
+        let pkg_dir = root.join("pkg");
+        fs::create_dir_all(pkg_dir.join("ui")).unwrap();
+        fs::write(pkg_dir.join("app.exe"), "new exe").unwrap();
+        fs::write(pkg_dir.join("ui/index.html"), "same").unwrap();
+        let app = root.join("app");
+        fs::create_dir_all(app.join("ui")).unwrap();
+        fs::write(app.join("app.exe"), "old exe").unwrap();
+        fs::write(app.join("ui/index.html"), "same").unwrap();
+        let pkg = Package {
+            dir: pkg_dir,
+            version: "1.1".into(),
+            files: vec!["app.exe".into(), "ui/index.html".into()],
+        };
+        let plan = plan_package(&app, &pkg).unwrap();
+        assert_eq!(plan.len(), 1);
+        assert_eq!(plan[0].1, "app.exe");
+    }
+
+    // التطبيق: ملف التشغيل بيتعمل rename والجديد بياخد مكانه، والرجوع بيرجّع القديم
+    #[test]
+    fn apply_package_swaps_exe_and_rolls_back() {
+        let root = tmp("swap");
+        let app = root.join("app");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(app.join("app.exe"), "old exe").unwrap();
+        let staged = root.join("app.exe.new");
+        fs::write(&staged, "new exe").unwrap();
+
+        let files = vec![(staged, "app.exe".to_string())];
+        let backup = apply_package(&app, &files, "app.exe").unwrap();
+        assert_eq!(fs::read_to_string(app.join("app.exe")).unwrap(), "new exe");
+        assert_eq!(backup.renamed.len(), 1);
+        assert!(backup.renamed[0].1.exists());
+
+        backup.rollback().unwrap();
+        assert_eq!(fs::read_to_string(app.join("app.exe")).unwrap(), "old exe");
+        assert!(!backup.renamed[0].1.exists());
+    }
+
+    // مسار بيحاول يخرج بره مجلد البرنامج بيترفض
+    #[test]
+    fn unsafe_paths_are_rejected() {
+        assert!(safe_rel("../../windows/system32/x.dll").is_none());
+        assert_eq!(safe_rel("ui/index.html").unwrap(), "ui/index.html");
     }
 
     // الملفات الغريبة بتتجاهل والمجلدات المحجوزة بتتخطى
