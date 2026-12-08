@@ -283,3 +283,73 @@ pub fn apply_files(project: &Path, files: &[(PathBuf, String)]) -> Result<Backup
     }
     Ok(backup)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("sahl_test_{}_{}", name, std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    // ملف جديد بياخد مكانه الصح جوه المشروع
+    #[test]
+    fn plan_maps_file_by_name() {
+        let root = tmp("plan");
+        let project = root.join("proj");
+        fs::create_dir_all(project.join("src")).unwrap();
+        fs::write(project.join("Cargo.toml"), "name = \"accounting\"\n").unwrap();
+        fs::write(project.join("src/items.rs"), "// old\n").unwrap();
+
+        let staged_dir = root.join("staged");
+        fs::create_dir_all(&staged_dir).unwrap();
+        let staged_file = staged_dir.join("items.rs");
+        fs::write(&staged_file, "// new\n").unwrap();
+
+        let plan = plan_update(&project, &[(staged_file.clone(), "items.rs".to_string())]).unwrap();
+        assert_eq!(plan.len(), 1);
+        assert_eq!(plan[0].1, "src/items.rs");
+    }
+
+    // نسخة احتياطية + استبدال، والرجوع لورا بيرجّع المحتوى القديم ويشيل الجديد
+    #[test]
+    fn apply_backs_up_and_rolls_back() {
+        let root = tmp("apply");
+        let project = root.join("proj");
+        fs::create_dir_all(project.join("src")).unwrap();
+        fs::write(project.join("src/main.rs"), "old main\n").unwrap();
+
+        let staged = root.join("main_new.rs");
+        fs::write(&staged, "new main\n").unwrap();
+        let added = root.join("added.rs");
+        fs::write(&added, "brand new\n").unwrap();
+
+        let files = vec![
+            (staged, "src/main.rs".to_string()),
+            (added, "src/added.rs".to_string()),
+        ];
+        let backup = apply_files(&project, &files).unwrap();
+
+        assert_eq!(fs::read_to_string(project.join("src/main.rs")).unwrap(), "new main\n");
+        assert_eq!(fs::read_to_string(project.join("src/added.rs")).unwrap(), "brand new\n");
+        assert!(backup.dir.exists());
+
+        backup.rollback().unwrap();
+        assert_eq!(fs::read_to_string(project.join("src/main.rs")).unwrap(), "old main\n");
+        assert!(!project.join("src/added.rs").exists());
+    }
+
+    // الملفات الغريبة بتتجاهل والمجلدات المحجوزة بتتخطى
+    #[test]
+    fn only_source_files_are_staged() {
+        let root = tmp("stage");
+        let picked = root.join("note.txt");
+        fs::write(&picked, "x").unwrap();
+        let staging = root.join("staging");
+        let r = stage_files(&[picked], &staging);
+        assert!(r.is_err());
+    }
+}
