@@ -339,7 +339,7 @@ fn db_export(state: State<AppState>) -> Result<String, String> {
     else {
         return Ok(String::new()); // المستخدم ألغى
     };
-    let s = lock(&state)?;
+    let mut s = lock(&state)?;
     s.db_export(&path)?;
     Ok(format!("تم تصدير قاعدة البيانات إلى: {}", path.display()))
 }
