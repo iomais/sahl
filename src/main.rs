@@ -68,20 +68,6 @@ struct StockRow {
     balance: f64,
 }
 
-// صف في كشف الخزينة
-struct Stmt {
-    serial: usize,
-    movement: String,
-    date: String,
-    income: Option<f64>,
-    outgo: Option<f64>,
-    balance: Option<f64>, // None في كشف فواتير صنف
-    account: String,
-    notes: String,
-    inv: i32, // موضع الفاتورة (-1 للرصيد السابق)
-    tx: i32,  // رقم حركة الخزينة (إضافة/تحويل)، -1 لو مش حركة خزينة
-}
-
 struct App {
     db: Db,
     conn: Connection,   // قاعدة SQLite
@@ -396,21 +382,26 @@ fn write_stock_xlsx(
     wb.save(path)
 }
 
-fn stmt_views(rows: &[Stmt]) -> Vec<StmtView> {
+// تحويل صفوف الكشف من طبقة المنطق لصفوف الواجهة (Slint)
+fn rows_to_views(rows: &[StmtRow]) -> Vec<StmtView> {
     rows.iter()
         .map(|r| StmtView {
             serial: r.serial.to_string().into(),
             movement: r.movement.clone().into(),
             date: r.date.clone().into(),
-            income: r.income.map_or(String::new(), fmt_money).into(),
-            outgo: r.outgo.map_or(String::new(), fmt_money).into(),
-            balance: r.balance.map_or(String::new(), fmt_money).into(),
+            income: r.income.clone().into(),
+            outgo: r.outgo.clone().into(),
+            balance: r.balance.clone().into(),
             account: r.account.clone().into(),
             notes: r.notes.clone().into(),
             inv: r.inv,
             tx: r.tx,
         })
         .collect()
+}
+
+fn stmt_views(rows: &[Stmt]) -> Vec<StmtView> {
+    rows_to_views(&sahl_core::treasury::stmt_rows(rows))
 }
 
 fn write_xlsx(
@@ -1313,235 +1304,12 @@ impl App {
     }
 
     fn bank_treasury(&self) -> Option<u32> {
-        self.db
-            .treasuries
-            .iter()
-            .find(|t| BANK_NAMES.iter().any(|n| *n == t.name.trim()))
-            .map(|t| t.id)
+        bank_treasury(&self.db)
     }
 
     // بيانات الكشف (للعرض وللتصدير): فواتير + إضافات + تحويلات
     fn statement_data(&self, tid: u32, from: NaiveDate, to: NaiveDate) -> Vec<Stmt> {
-        let all = tid == ALL_TR;
-        struct Ev {
-            date: NaiveDate,
-            kind: u8, // 0 حركة خزينة، 1 فاتورة
-            no: u32,
-            movement: String,
-            income: Option<f64>,
-            outgo: Option<f64>,
-            delta: f64,
-            account: String,
-            notes: String,
-            inv: i32,
-            tx: i32,
-        }
-        let mut evs: Vec<Ev> = Vec::new();
-
-        for (pos, inv) in self.db.invoices.iter().enumerate() {
-            if !(inv.saved && (all || inv.treasury == Some(tid))) {
-                continue;
-            }
-            let Some(d) = parse_date(&inv.date) else { continue };
-            let t: f64 = inv.lines.iter().map(|l| l.qty * l.price).sum();
-            let sale = inv.kind == 1;
-            evs.push(Ev {
-                date: d,
-                kind: 1 + inv.kind,
-                no: inv.no,
-                movement: {
-                    let base = format!("{} رقم {}", if sale { "فاتورة بيع" } else { "فاتورة شراء" }, inv.no);
-                    if all {
-                        format!("{} ({})", base, name_of(&self.db.treasuries, inv.treasury))
-                    } else {
-                        base
-                    }
-                },
-                income: if sale { Some(t) } else { None },
-                outgo: if sale { None } else { Some(t) },
-                delta: if sale { -PURCHASE_SIGN * t } else { PURCHASE_SIGN * t },
-                account: account_text(&self.db.accounts, inv.account, inv.sub),
-                notes: inv.notes.clone(),
-                inv: pos as i32,
-                tx: -1,
-            });
-        }
-
-        for tx in &self.db.transactions {
-            let Some(d) = parse_date(&tx.date) else { continue };
-            let txno = tx.no as i32;
-            if all {
-                match tx.from {
-                    None => evs.push(Ev {
-                        date: d,
-                        kind: 0,
-                        no: tx.no,
-                        movement: "إضافة".to_string(),
-                        income: Some(tx.amount),
-                        outgo: None,
-                        delta: tx.amount,
-                        account: String::new(),
-                        notes: tx.notes.clone(),
-                        inv: -1,
-                        tx: txno,
-                    }),
-                    // التحويل بين الخزائن بيظهر في سطرين منفصلين: منصرف من المصدر، ووارد إلى الهدف
-                    Some(f) => {
-                        evs.push(Ev {
-                            date: d,
-                            kind: 0,
-                            no: tx.no,
-                            movement: format!("تحويل صادر من {}", name_of(&self.db.treasuries, Some(f))),
-                            income: None,
-                            outgo: Some(tx.amount),
-                            delta: -tx.amount,
-                            account: String::new(),
-                            notes: tx.notes.clone(),
-                            inv: -1,
-                            tx: txno,
-                        });
-                        evs.push(Ev {
-                            date: d,
-                            kind: 0,
-                            no: tx.no,
-                            movement: format!("تحويل وارد إلى {}", name_of(&self.db.treasuries, Some(tx.to))),
-                            income: Some(tx.amount),
-                            outgo: None,
-                            delta: tx.amount,
-                            account: String::new(),
-                            notes: tx.notes.clone(),
-                            inv: -1,
-                            tx: txno,
-                        });
-                    }
-                }
-            } else if tx.to == tid {
-                let movement = match tx.from {
-                    None => "إضافة".to_string(),
-                    Some(f) => format!("تحويل من {}", name_of(&self.db.treasuries, Some(f))),
-                };
-                evs.push(Ev {
-                    date: d,
-                    kind: 0,
-                    no: tx.no,
-                    movement,
-                    income: Some(tx.amount),
-                    outgo: None,
-                    delta: tx.amount,
-                    account: String::new(),
-                    notes: tx.notes.clone(),
-                    inv: -1,
-                    tx: txno,
-                });
-            } else if tx.from == Some(tid) {
-                evs.push(Ev {
-                    date: d,
-                    kind: 0,
-                    no: tx.no,
-                    movement: format!("تحويل إلى {}", name_of(&self.db.treasuries, Some(tx.to))),
-                    income: None,
-                    outgo: Some(tx.amount),
-                    delta: -tx.amount,
-                    account: String::new(),
-                    notes: tx.notes.clone(),
-                    inv: -1,
-                    tx: txno,
-                });
-            }
-        }
-        // تحويلات شخص ← شخص تظهر بطرفيها في "الكل" (وصافي الطرفين صفر)،
-        // وتظهر في كشف "درج النقدية" أو "أخرى" حسب وجود الدرج.
-        // تحويلات خزينة ↔ شخص: يظهر طرف الخزينة في كشف الخزينة و"الكل"،
-        // أما طرف الشخص فيظهر في "أخرى" فقط حتى لا يتكرر المبلغ في "الكل".
-        let drawer = self.default_treasury();
-        for t in &self.db.person_tx {
-            let Some(d) = parse_date(&t.date) else { continue };
-            let (fe, te) = (t.from_ep(), t.to_ep());
-            let per_to_per = matches!((fe, te), (Ep::Per(..), Ep::Per(..)));
-            for (ep, out) in [(fe, true), (te, false)] {
-                let counterpart = if out { te } else { fe };
-                let cp_text = self.ep_text(Some(counterpart));
-                let (show, movement, account) = match ep {
-                    Ep::Tr(x) => {
-                        let name = name_of(&self.db.treasuries, Some(x));
-                        let mv = if all {
-                            if out { format!("تحويل صادر من {}", name) } else { format!("تحويل وارد إلى {}", name) }
-                        } else if out {
-                            format!("تحويل إلى {}", cp_text)
-                        } else {
-                            format!("تحويل من {}", cp_text)
-                        };
-                        let acc = if matches!(counterpart, Ep::Per(..)) { cp_text.clone() } else { String::new() };
-                        (all || tid == x, mv, acc)
-                    }
-                    Ep::Per(..) => {
-                        let name = self.ep_text(Some(ep));
-                        let mv = if out { format!("تحويل صادر من {}", name) } else { format!("تحويل وارد إلى {}", name) };
-                        let on_this = if per_to_per {
-                            match drawer {
-                                Some(dw) => tid == dw,
-                                None => tid == OTHER_TR,
-                            }
-                        } else {
-                            tid == OTHER_TR
-                        };
-                        ((all && per_to_per) || on_this, mv, name)
-                    }
-                };
-                if !show {
-                    continue;
-                }
-                evs.push(Ev {
-                    date: d,
-                    kind: 0,
-                    no: t.no,
-                    movement,
-                    income: if out { None } else { Some(t.amount) },
-                    outgo: if out { Some(t.amount) } else { None },
-                    delta: if out { -t.amount } else { t.amount },
-                    account,
-                    notes: t.notes.clone(),
-                    inv: -1,
-                    tx: t.no as i32,
-                });
-            }
-        }
-        evs.sort_by_key(|e| (e.date, e.kind, e.no));
-
-        // الرصيد الختامي لليوم اللي قبل تاريخ البداية
-        let opening: f64 = evs.iter().filter(|e| e.date < from).map(|e| e.delta).sum();
-        let prev_day = from.pred_opt().unwrap_or(from);
-
-        let mut rows = vec![Stmt {
-            serial: 1,
-            movement: "رصيد سابق".to_string(),
-            date: prev_day.format("%Y-%m-%d").to_string(),
-            income: if opening >= 0.0 { Some(opening) } else { None },
-            outgo: if opening < 0.0 { Some(-opening) } else { None },
-            balance: Some(opening),
-            account: String::new(),
-            notes: String::new(),
-            inv: -1,
-            tx: -1,
-        }];
-
-        let mut balance = opening;
-        for e in evs.into_iter().filter(|e| e.date >= from && e.date <= to) {
-            balance += e.delta;
-            rows.push(Stmt {
-                serial: rows.len() + 1,
-                movement: e.movement,
-                date: e.date.format("%Y-%m-%d").to_string(),
-                income: e.income,
-                outgo: e.outgo,
-                balance: Some(balance),
-                account: e.account,
-                notes: e.notes,
-                inv: e.inv,
-                tx: e.tx,
-            });
-        }
-        rows
+        statement_data(&self.db, tid, from, to)
     }
 
     // ---- إضافة للبنك / تحويل بين الخزائن ----
@@ -1709,11 +1477,7 @@ impl App {
 
     // اسم طرف التحويل للعرض: اسم الخزينة، أو "الحساب / الشخص"
     fn ep_text(&self, ep: Option<Ep>) -> String {
-        match ep {
-            Some(Ep::Tr(t)) => name_of(&self.db.treasuries, Some(t)),
-            Some(Ep::Per(a, s)) => account_text(&self.db.accounts, Some(a), Some(s)),
-            None => String::new(),
-        }
+        ep_text(&self.db, ep)
     }
 
     // الطرف صالح؟ الخزينة موجودة، أو الحساب الفرعي موجود داخل حسابه الرئيسي
@@ -1842,71 +1606,13 @@ impl App {
     }
 
     fn statement(&self, tid: u32, from: NaiveDate, to: NaiveDate) -> (Vec<StmtView>, String) {
-        let rows = self.statement_data(tid, from, to);
-        let balance = rows.last().and_then(|r| r.balance).unwrap_or(0.0);
-        let summary = format!(
-            "عدد الحركات: {}   |   الرصيد الختامي: {}",
-            rows.len() - 1,
-            fmt_money(balance)
-        );
-        (stmt_views(&rows), summary)
+        let (rows, summary) = statement(&self.db, tid, from, to);
+        (rows_to_views(&rows), summary)
     }
 
     // كل الفواتير (المحفوظة) اللي فيها الصنف في الفترة، من أي خزينة
     fn item_statement(&self, uid: u32, from: NaiveDate, to: NaiveDate) -> (Vec<Stmt>, String) {
-        let name = name_of(&self.db.items, Some(uid));
-        let mut list: Vec<(NaiveDate, usize)> = self
-            .db
-            .invoices
-            .iter()
-            .enumerate()
-            .filter(|(_, i)| i.saved && i.lines.iter().any(|l| l.item == uid))
-            .filter_map(|(p, i)| parse_date(&i.date).map(|d| (d, p)))
-            .filter(|(d, _)| *d >= from && *d <= to)
-            .collect();
-        list.sort_by_key(|&(d, p)| (d, self.db.invoices[p].kind, self.db.invoices[p].no));
-
-        let mut total_qty = 0.0;
-        let rows: Vec<Stmt> = list
-            .iter()
-            .enumerate()
-            .map(|(k, &(d, p))| {
-                let inv = &self.db.invoices[p];
-                let total: f64 = inv.lines.iter().map(|l| l.qty * l.price).sum();
-                let mine: Vec<&Line> = inv.lines.iter().filter(|l| l.item == uid).collect();
-                let sale = inv.kind == 1;
-                let q: f64 = mine.iter().map(|l| l.qty).sum();
-                total_qty += if sale { -q } else { q };
-                let parts: Vec<String> = mine
-                    .iter()
-                    .map(|l| format!("{} × {}", fmt_qty(l.qty), fmt_money(l.price)))
-                    .collect();
-                let mut notes = format!("الكمية × السعر: {}", parts.join(" ، "));
-                if !inv.notes.trim().is_empty() {
-                    notes.push_str(" | ");
-                    notes.push_str(inv.notes.trim());
-                }
-                Stmt {
-                    serial: k + 1,
-                    movement: format!("{} رقم {}", if sale { "فاتورة بيع" } else { "فاتورة شراء" }, inv.no),
-                    date: d.format("%Y-%m-%d").to_string(),
-                    income: if sale { Some(total) } else { None },
-                    outgo: if sale { None } else { Some(total) },
-                    balance: None,
-                    account: account_text(&self.db.accounts, inv.account, inv.sub),
-                    notes,
-                    inv: p as i32,
-                    tx: -1,
-                }
-            })
-            .collect();
-        let summary = format!(
-            "الصنف: {}   |   عدد الفواتير: {}   |   صافي الكمية (شراء − بيع): {}",
-            name,
-            rows.len(),
-            fmt_qty(total_qty)
-        );
-        (rows, summary)
+        item_statement(&self.db, uid, from, to)
     }
 
     fn current_view(&self) -> (Vec<StmtView>, String) {

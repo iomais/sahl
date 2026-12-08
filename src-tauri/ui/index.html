@@ -14,7 +14,7 @@
     <nav class="tabs">
       <button class="tab active" data-tab="0">الأصناف والحسابات والخزائن</button>
       <button class="tab" data-tab="1">فاتورة الشراء</button>
-      <button class="tab" disabled>الخزينة</button>
+      <button class="tab" data-tab="2">الخزينة</button>
       <button class="tab" disabled>حركة المخزن</button>
       <button class="tab" data-tab="4">فاتورة البيع</button>
       <button class="tab" disabled>المركز المالي</button>
@@ -79,6 +79,39 @@
         <button class="btn-primary" id="inv-save">حفظ الفاتورة</button>
       </div>
     </section>
+
+    <section class="invoice" id="view-treasury" hidden>
+      <div class="inv-head">
+        <div class="inv-fields">
+          <label class="fld"><span>الخزينة</span><select id="st-treasury"></select></label>
+          <label class="fld w-sm"><span>من تاريخ</span><input id="st-from" /></label>
+          <label class="fld w-sm"><span>إلى تاريخ</span><input id="st-to" /></label>
+          <button class="btn-primary tall" id="st-show">عرض</button>
+        </div>
+        <div class="inv-nav">
+          <span id="st-summary" class="pos"></span>
+        </div>
+      </div>
+
+      <div class="inv-body">
+        <table class="inv-table stmt">
+          <thead>
+            <tr>
+              <th class="c-num">#</th>
+              <th class="c-date">التاريخ</th>
+              <th class="c-item">الحركة</th>
+              <th class="c-acc">الحساب</th>
+              <th class="c-notes">ملاحظات</th>
+              <th class="c-num">وارد</th>
+              <th class="c-num">صادر</th>
+              <th class="c-num">الرصيد</th>
+            </tr>
+          </thead>
+          <tbody id="st-rows"></tbody>
+        </table>
+        <div class="inv-empty" id="st-empty" hidden>مفيش حركات في الفترة دي</div>
+      </div>
+    </section>
   </main>
 
   <footer class="statusbar">
@@ -97,5 +130,6 @@
 
   <script src="app.js"></script>
   <script src="invoice.js"></script>
+  <script src="treasury.js"></script>
 </body>
 </html>

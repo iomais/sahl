@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use crate::db::{db_has_data, load_db, open_db, save_db};
 use crate::invoice::{available_for_sale, item_code, last_purchase_price, stock, InvSession, InvoiceView};
+use crate::treasury::{statement, StmtRow};
 use crate::lists::{self, kind_from_str};
 use crate::model::*;
 use crate::paths::{db_path, legacy_json_path};
@@ -398,5 +399,38 @@ impl Store {
         self.sess.switch_kind(&mut self.db, kind);
         self.persist()?;
         Ok(self.sess.view(&self.db))
+    }
+}
+
+// ====================== كشف الخزينة ======================
+
+#[derive(Serialize, Clone)]
+pub struct StatementDto {
+    pub rows: Vec<StmtRow>,
+    pub summary: String,
+    pub tid: u32,
+    pub from: String,
+    pub to: String,
+    pub all_tr: u32,
+    pub other_tr: u32,
+}
+
+impl Store {
+    pub fn statement(&self, tid: u32, from: &str, to: &str) -> Result<StatementDto, String> {
+        let f = crate::text::parse_date(from).ok_or("تاريخ البداية لازم يكون بالشكل 2026-11-11")?;
+        let t = crate::text::parse_date(to).ok_or("تاريخ النهاية لازم يكون بالشكل 2026-11-11")?;
+        if t < f {
+            return Err("تاريخ النهاية قبل البداية".into());
+        }
+        let (rows, summary) = statement(&self.db, tid, f, t);
+        Ok(StatementDto {
+            rows,
+            summary,
+            tid,
+            from: f.format("%Y-%m-%d").to_string(),
+            to: t.format("%Y-%m-%d").to_string(),
+            all_tr: ALL_TR,
+            other_tr: OTHER_TR,
+        })
     }
 }

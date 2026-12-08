@@ -6,7 +6,7 @@
 use std::sync::Mutex;
 
 use sahl_core::invoice::InvoiceView;
-use sahl_core::store::{ItemInfoDto, ListsDto, Store};
+use sahl_core::store::{ItemInfoDto, ListsDto, StatementDto, Store};
 use tauri::State;
 
 struct AppState(Mutex<Store>);
@@ -181,6 +181,18 @@ fn inv_switch_kind(state: State<AppState>, kind: u8) -> Result<InvoiceView, Stri
     lock(&state)?.inv_switch_kind(kind)
 }
 
+// ---------- كشف الخزينة ----------
+
+#[tauri::command]
+fn statement(
+    state: State<AppState>,
+    tid: u32,
+    from: String,
+    to: String,
+) -> Result<StatementDto, String> {
+    lock(&state)?.statement(tid, &from, &to)
+}
+
 fn main() {
     let store = match Store::open() {
         Ok(s) => s,
@@ -202,7 +214,8 @@ fn main() {
             lists, add_entry, rename_entry, reorder_entry, delete_entry, save_item, save_person,
             add_sub, rename_sub, reorder_sub, delete_sub,
             inv_view, item_info, inv_set_header, inv_add_line, inv_edit_line, inv_delete_line,
-            inv_undo, inv_save, inv_delete, inv_go, inv_switch_kind
+            inv_undo, inv_save, inv_delete, inv_go, inv_switch_kind,
+            statement
         ])
         .run(tauri::generate_context!());
 

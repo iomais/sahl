@@ -400,3 +400,13 @@ body {
 .dialog-note { font-size: 13px; color: var(--muted); margin-bottom: 12px; }
 .dialog-error:empty { display: none; }
 
+/* كشف الخزينة */
+.inv-table.stmt th.c-date, .inv-table.stmt td.c-date { width: 110px; color: var(--muted); font-size: 13px; }
+.inv-table.stmt th.c-acc, .inv-table.stmt td.c-acc { width: 170px; font-size: 13px; }
+.inv-table.stmt th.c-notes, .inv-table.stmt td.c-notes { width: 250px; color: var(--muted); font-size: 13px; }
+.inv-table tr.opening { background: var(--bg); font-weight: 700; }
+.inv-table tr.opening td { color: var(--ink); }
+
+/* الأرقام في الجداول: اتجاه لاتيني عشان السالب يظهر صح (-36,450) */
+.inv-table td.c-num { direction: ltr; text-align: right; }
+.inv-table td.c-num.neg { color: var(--danger); }

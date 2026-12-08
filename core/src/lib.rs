@@ -7,6 +7,7 @@ pub mod paths;
 pub mod settings;
 pub mod store;
 pub mod text;
+pub mod treasury;
 
 pub mod prelude {
     pub use crate::db::*;
@@ -16,4 +17,5 @@ pub mod prelude {
     pub use crate::paths::*;
     pub use crate::settings::*;
     pub use crate::text::*;
+    pub use crate::treasury::*;
 }
