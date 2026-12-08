@@ -134,3 +134,10 @@ impl Db {
         self.version = 8;
     }
 }
+
+// حفظ ملف الإعدادات — بيرجّع الخطأ بدل ما يضيع في صمت
+pub fn save_settings_file(s: &Settings) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(s)
+        .map_err(|e| format!("تعذّر تجهيز الإعدادات: {}", e))?;
+    fs::write(settings_path(), text).map_err(|e| format!("تعذّر حفظ الإعدادات: {}", e))
+}

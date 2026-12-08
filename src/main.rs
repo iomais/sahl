@@ -690,42 +690,44 @@ impl App {
     }
 
     // ---- الإعدادات: تصدير / استيراد ----
-    fn save_settings(&self) {
-        if let Ok(s) = serde_json::to_string_pretty(&self.settings) {
-            let _ = fs::write(settings_path(), s);
-        }
+    fn save_settings(&self) -> Result<(), String> {
+        save_settings_file(&self.settings)
     }
 
     // نافذة حفظ بتبدأ من آخر مجلد تصدير، وبتفتكر المجلد الجديد
-    fn pick_save(&mut self, title: &str, name: &str, filter: &str, exts: &[&str]) -> Option<PathBuf> {
+    fn pick_save(&mut self, title: &str, name: &str, filter: &str, exts: &[&str]) -> Result<Option<PathBuf>, String> {
         let mut d = rfd::FileDialog::new().set_title(title).add_filter(filter, exts).set_file_name(name);
         if let Some(dir) = &self.settings.export_dir {
             if Path::new(dir).is_dir() {
                 d = d.set_directory(dir);
             }
         }
-        let path = d.save_file()?;
+        let Some(path) = d.save_file() else {
+            return Ok(None);
+        };
         if let Some(parent) = path.parent() {
             self.settings.export_dir = Some(parent.to_string_lossy().to_string());
-            self.save_settings();
+            self.save_settings()?;
         }
-        Some(path)
+        Ok(Some(path))
     }
 
     // نافذة فتح بتبدأ من آخر مجلد استيراد، وبتفتكر المجلد الجديد
-    fn pick_open(&mut self, title: &str, filter: &str, exts: &[&str]) -> Option<PathBuf> {
+    fn pick_open(&mut self, title: &str, filter: &str, exts: &[&str]) -> Result<Option<PathBuf>, String> {
         let mut d = rfd::FileDialog::new().set_title(title).add_filter(filter, exts);
         if let Some(dir) = &self.settings.import_dir {
             if Path::new(dir).is_dir() {
                 d = d.set_directory(dir);
             }
         }
-        let path = d.pick_file()?;
+        let Some(path) = d.pick_file() else {
+            return Ok(None);
+        };
         if let Some(parent) = path.parent() {
             self.settings.import_dir = Some(parent.to_string_lossy().to_string());
-            self.save_settings();
+            self.save_settings()?;
         }
-        Some(path)
+        Ok(Some(path))
     }
 
     fn export_names(&mut self) -> Result<(), String> {
@@ -759,7 +761,7 @@ impl App {
             "أسماء الأصناف والحسابات والخزائن.json",
             "JSON",
             &["json"],
-        ) else {
+        )? else {
             return Ok(());
         };
         let text = serde_json::to_string_pretty(&file).map_err(|e| format!("تعذّر تجهيز الملف: {}", e))?;
@@ -778,7 +780,7 @@ impl App {
 
     // الاستيراد بيضيف الأسماء الناقصة بس (مبيمسحش ولا بيكرر)
     fn import_names(&mut self) -> Result<(), String> {
-        let Some(path) = self.pick_open("استيراد الأسماء", "JSON", &["json"]) else {
+        let Some(path) = self.pick_open("استيراد الأسماء", "JSON", &["json"])? else {
             return Ok(());
         };
         let text = fs::read_to_string(&path).map_err(|e| format!("تعذّر قراءة الملف: {}", e))?;
@@ -859,7 +861,7 @@ impl App {
 
     fn export_db(&mut self) -> Result<(), String> {
         let name = format!("قاعدة بيانات المحاسبة {}.db", Local::now().format("%Y-%m-%d"));
-        let Some(path) = self.pick_save("تصدير قاعدة البيانات", &name, "SQLite", &["db", "sqlite", "sqlite3"]) else {
+        let Some(path) = self.pick_save("تصدير قاعدة البيانات", &name, "SQLite", &["db", "sqlite", "sqlite3"])? else {
             return Ok(());
         };
         // ممنوع التصدير فوق قاعدة البيانات الشغّالة نفسها
@@ -913,7 +915,7 @@ impl App {
     }
 
     fn import_db(&mut self) -> Result<(), String> {
-        let Some(path) = self.pick_open("استيراد قاعدة بيانات", "SQLite", &["db", "sqlite", "sqlite3"]) else {
+        let Some(path) = self.pick_open("استيراد قاعدة بيانات", "SQLite", &["db", "sqlite", "sqlite3"])? else {
             return Ok(());
         };
         let sure = rfd::MessageDialog::new()
@@ -2141,7 +2143,7 @@ impl App {
             f.format("%Y-%m-%d"),
             t.format("%Y-%m-%d")
         );
-        let Some(path) = self.pick_save("تصدير إلى Excel", &default_name, "Excel", &["xlsx"]) else {
+        let Some(path) = self.pick_save("تصدير إلى Excel", &default_name, "Excel", &["xlsx"])? else {
             return Ok(());
         };
         write_stock_xlsx(&path, f, t, &rows).map_err(|e| format!("تعذّر حفظ الملف: {}", e))?;
@@ -2327,7 +2329,7 @@ impl App {
             .chars()
             .map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c })
             .collect();
-        let Some(path) = self.pick_save("تصدير إلى Excel", &safe, "Excel", &["xlsx"]) else {
+        let Some(path) = self.pick_save("تصدير إلى Excel", &safe, "Excel", &["xlsx"])? else {
             return Ok(()); // المستخدم ألغى
         };
         write_xlsx(&path, &subtitle, f, t, &rows).map_err(|e| format!("تعذّر حفظ الملف: {}", e))?;
@@ -3340,19 +3342,21 @@ fn start_update(w: Weak<MainWindow>, job: UpdateJob) {
 }
 
 impl App {
-    fn pick_files(&mut self, title: &str, filter: &str, exts: &[&str]) -> Option<Vec<PathBuf>> {
+    fn pick_files(&mut self, title: &str, filter: &str, exts: &[&str]) -> Result<Option<Vec<PathBuf>>, String> {
         let mut d = rfd::FileDialog::new().set_title(title).add_filter(filter, exts);
         if let Some(dir) = &self.settings.import_dir {
             if Path::new(dir).is_dir() {
                 d = d.set_directory(dir);
             }
         }
-        let files = d.pick_files()?;
+        let Some(files) = d.pick_files() else {
+            return Ok(None);
+        };
         if let Some(parent) = files.first().and_then(|p| p.parent()) {
             self.settings.import_dir = Some(parent.to_string_lossy().to_string());
-            self.save_settings();
+            self.save_settings()?;
         }
-        Some(files)
+        Ok(Some(files))
     }
 
     // اختيار الملفات + التجهيز + التأكيد. بيرجّع None لو المستخدم ألغى.
@@ -3365,7 +3369,7 @@ impl App {
             "اختيار ملفات التحديث",
             "ملفات التحديث",
             &["slint", "rs", "toml", "zip", "rar"],
-        ) else {
+        )? else {
             return Ok(None);
         };
         let staging = std::env::temp_dir().join("accounting_update_staging");

@@ -8,7 +8,7 @@ use serde::Serialize;
 use crate::db::{db_has_data, load_db, open_db, save_db};
 use crate::lists::{self, kind_from_str};
 use crate::model::*;
-use crate::paths::{db_path, legacy_json_path, settings_path};
+use crate::paths::{db_path, legacy_json_path};
 use crate::settings::{load_settings, NamesFile};
 
 pub struct Store {
@@ -102,9 +102,7 @@ impl Store {
     }
 
     pub fn save_settings(&self) -> Result<(), String> {
-        let s = serde_json::to_string_pretty(&self.settings)
-            .map_err(|e| format!("تعذّر تجهيز الإعدادات: {}", e))?;
-        fs::write(settings_path(), s).map_err(|e| format!("تعذّر حفظ الإعدادات: {}", e))
+        crate::settings::save_settings_file(&self.settings)
     }
 
     pub fn lists(&self) -> ListsDto {
