@@ -6,6 +6,7 @@
 use std::sync::Mutex;
 
 use sahl_core::invoice::InvoiceView;
+use sahl_core::recon::ReconView;
 use sahl_core::store::{ItemInfoDto, ListsDto, StatementDto, StockViewDto, Store, TxDefaults};
 use sahl_core::treasury::{EpOption, TxDto};
 use tauri::State;
@@ -247,6 +248,44 @@ fn stock_view(state: State<AppState>, from: String, to: String) -> Result<StockV
     lock(&state)?.stock_view(&from, &to)
 }
 
+
+// ---------- المركز المالي ----------
+
+#[tauri::command]
+fn recon_view(state: State<AppState>) -> Result<ReconView, String> {
+    Ok(lock(&state)?.recon_view())
+}
+
+#[tauri::command]
+fn recon_toggle(state: State<AppState>, index: usize) -> Result<ReconView, String> {
+    lock(&state)?.recon_toggle(index)
+}
+
+#[tauri::command]
+fn recon_set_name(state: State<AppState>, grp: u8, index: usize, name: String) -> Result<ReconView, String> {
+    lock(&state)?.recon_set_name(grp, index, &name)
+}
+
+#[tauri::command]
+fn recon_set_amount(state: State<AppState>, grp: u8, index: usize, amount: String) -> Result<ReconView, String> {
+    lock(&state)?.recon_set_amount(grp, index, &amount)
+}
+
+#[tauri::command]
+fn recon_set_field(state: State<AppState>, which: u8, value: String) -> Result<ReconView, String> {
+    lock(&state)?.recon_set_field(which, &value)
+}
+
+#[tauri::command]
+fn recon_add(state: State<AppState>, grp: u8) -> Result<ReconView, String> {
+    lock(&state)?.recon_add(grp)
+}
+
+#[tauri::command]
+fn recon_remove(state: State<AppState>, grp: u8, index: usize) -> Result<ReconView, String> {
+    lock(&state)?.recon_remove(grp, index)
+}
+
 fn main() {
     let store = match Store::open() {
         Ok(s) => s,
@@ -270,7 +309,8 @@ fn main() {
             inv_view, item_info, inv_set_header, inv_add_line, inv_edit_line, inv_delete_line,
             inv_undo, inv_save, inv_delete, inv_go, inv_switch_kind,
             statement, tx_options, tx_detail, tx_defaults, tx_save_add, tx_save_transfer, tx_delete,
-            stock_view
+            stock_view, recon_view, recon_toggle, recon_set_name, recon_set_amount,
+            recon_set_field, recon_add, recon_remove
         ])
         .run(tauri::generate_context!());
 

@@ -1753,46 +1753,18 @@ impl App {
     // ---- المطابقة ----
     // كل الحسابات الفرعية بترتيب العرض: (معرّف الحساب، معرّف الفرعي)
     fn recon_subs(&self) -> Vec<(u32, u32)> {
-        self.db
-            .accounts
-            .iter()
-            .flat_map(|a| a.subs.iter().map(move |s| (a.id, s.id)))
-            .collect()
+        recon_subs(&self.db)
     }
 
     // رصيد الحساب الفرعي = اللي دخله من تحويلات − اللي خرج منه (موجب = فلوس معاه، يعني مستحق لينا)
     fn sub_balance(&self, acc: u32, sub: u32) -> f64 {
-        let ep = Ep::Per(acc, sub);
-        self.db
-            .person_tx
-            .iter()
-            .map(|t| {
-                let mut d = 0.0;
-                if t.to_ep() == ep {
-                    d += t.amount;
-                }
-                if t.from_ep() == ep {
-                    d -= t.amount;
-                }
-                d
-            })
-            .sum()
+        sub_balance(&self.db, acc, sub)
     }
 
     // (المستحقات، البنك الفعلي، الإجمالي، إجمالي البرنامج، الصافي)
     fn recon_totals(&self) -> (f64, f64, f64, f64, f64) {
-        let r = &self.db.recon;
-        let subs: f64 = self
-            .recon_subs()
-            .into_iter()
-            .filter(|k| !r.off.contains(k))
-            .map(|(a, s)| self.sub_balance(a, s))
-            .sum();
-        let dues = subs + r.extras.iter().map(|x| x.amount).sum::<f64>();
-        let bank: f64 = r.banks.iter().map(|x| x.amount).sum();
-        let total = bank + r.cash + dues;
-        let prog = r.prog_bank + r.prog_cash;
-        (dues, bank, total, prog, total - prog)
+        let t = totals(&self.db);
+        (t.dues, t.bank, t.total, t.prog, t.net)
     }
 
     fn recon_rows(&self) -> (Vec<ReconRow>, Vec<ReconRow>) {
@@ -1854,17 +1826,10 @@ impl App {
     }
 
     fn recon_toggle(&mut self, idx: i32) -> Result<(), String> {
-        let subs = self.recon_subs();
-        let Some(&key) = usize::try_from(idx).ok().and_then(|i| subs.get(i)) else {
+        let Ok(i) = usize::try_from(idx) else {
             return Ok(());
         };
-        let off = &mut self.db.recon.off;
-        if let Some(p) = off.iter().position(|&x| x == key) {
-            off.remove(p);
-        } else {
-            off.push(key);
-        }
-        Ok(())
+        toggle(&mut self.db, i)
     }
 
     fn recon_list_mut(&mut self, grp: i32) -> Option<&mut Vec<ReconItem>> {
@@ -1876,47 +1841,29 @@ impl App {
     }
 
     fn recon_set_name(&mut self, grp: i32, idx: i32, t: &str) -> Result<(), String> {
-        if let Some(it) = self.recon_list_mut(grp).and_then(|l| usize::try_from(idx).ok().and_then(move |i| l.get_mut(i))) {
-            it.name = t.trim().to_string();
-        }
-        Ok(())
+        let Ok(i) = usize::try_from(idx) else {
+            return Ok(());
+        };
+        set_name(&mut self.db, grp as u8, i, t)
     }
 
     fn recon_set_amount(&mut self, grp: i32, idx: i32, t: &str) -> Result<(), String> {
-        let tt = t.trim();
-        let v = if tt.is_empty() || tt == "-" {
-            0.0
-        } else {
-            parse_num(tt).ok_or_else(|| "المبلغ غير صالح".to_string())?
-        };
-        match grp {
-            1 | 2 => {
-                if let Some(it) = self.recon_list_mut(grp).and_then(|l| usize::try_from(idx).ok().and_then(move |i| l.get_mut(i))) {
-                    it.amount = v;
-                }
-            }
-            3 => self.db.recon.cash = v,
-            4 => self.db.recon.prog_bank = v,
-            5 => self.db.recon.prog_cash = v,
-            _ => {}
+        if (1..=2).contains(&grp) {
+            let Ok(i) = usize::try_from(idx) else {
+                return Ok(());
+            };
+            return set_amount(&mut self.db, grp as u8, i, t);
         }
-        Ok(())
+        set_field(&mut self.db, grp as u8, t)
     }
 
     fn recon_add(&mut self, grp: i32) -> Result<(), String> {
-        if let Some(l) = self.recon_list_mut(grp) {
-            l.push(ReconItem::default());
-        }
-        Ok(())
+        add_item(&mut self.db, grp as u8)
     }
 
     fn recon_remove(&mut self, grp: i32, idx: i32) -> Result<(), String> {
-        if let Some(l) = self.recon_list_mut(grp) {
-            if let Ok(i) = usize::try_from(idx) {
-                if i < l.len() {
-                    l.remove(i);
-                }
-            }
+        if let Ok(i) = usize::try_from(idx) {
+            remove_item(&mut self.db, grp as u8, i);
         }
         Ok(())
     }

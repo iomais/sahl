@@ -17,7 +17,7 @@
       <button class="tab" data-tab="2">الخزينة</button>
       <button class="tab" data-tab="3">حركة المخزن</button>
       <button class="tab" data-tab="4">فاتورة البيع</button>
-      <button class="tab" disabled>المركز المالي</button>
+      <button class="tab" data-tab="5">المركز المالي</button>
     </nav>
   </header>
 
@@ -145,6 +145,38 @@
         <div class="inv-empty" id="sk-empty" hidden>مفيش أصناف</div>
       </div>
     </section>
+
+    <section class="invoice" id="view-recon" hidden>
+      <div class="inv-body">
+        <div class="recon-cols">
+          <div class="recon-col">
+            <div class="recon-head">الحسابات الفرعية (علّم اللي يدخل في المطابقة)</div>
+            <div id="rc-subs" class="recon-list"></div>
+            <div class="recon-head">بنود أخرى (المبلغ بالسالب لو عليك)</div>
+            <div id="rc-extras" class="recon-list"></div>
+            <button class="btn-ghost rc-add" id="rc-add-extra">＋ إضافة بند</button>
+            <div class="recon-total"><span>إجمالي المستحقات</span><b id="rc-dues">0</b></div>
+          </div>
+
+          <div class="recon-col">
+            <div class="recon-head">البنوك الفعلية (تفصيل)</div>
+            <div id="rc-banks" class="recon-list"></div>
+            <button class="btn-ghost rc-add" id="rc-add-bank">＋ إضافة بنك</button>
+
+            <div class="recon-sum">
+              <div class="recon-line"><span>البنك الفعلي</span><b id="rc-bank">0</b></div>
+              <label class="fld"><span>النقدية في اليد</span><input id="rc-cash" /></label>
+              <div class="recon-line"><span>المستحقات</span><b id="rc-dues2">0</b></div>
+              <div class="recon-line strong"><span>الإجمالي</span><b id="rc-total">0</b></div>
+              <label class="fld"><span>بنك البرنامج</span><input id="rc-prog-bank" /></label>
+              <label class="fld"><span>نقدية البرنامج</span><input id="rc-prog-cash" /></label>
+              <div class="recon-line"><span>إجمالي البرنامج</span><b id="rc-prog">0</b></div>
+              <div class="recon-total ok" id="rc-net-box"><span id="rc-net-label">الصافي (لازم = 0)</span><b id="rc-net">0</b></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
   </main>
 
   <footer class="statusbar">
@@ -165,5 +197,6 @@
   <script src="invoice.js"></script>
   <script src="treasury.js"></script>
   <script src="stock.js"></script>
+  <script src="recon.js"></script>
 </body>
 </html>

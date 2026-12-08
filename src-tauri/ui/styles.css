@@ -413,3 +413,28 @@ body {
 
 .field select { width: 100%; font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-alt); color: var(--ink); }
 .field select:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
+
+/* المركز المالي */
+.recon-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 14px; }
+.recon-col { display: flex; flex-direction: column; gap: 8px; }
+.recon-head { font-size: 13px; color: var(--muted); font-weight: 600; padding: 4px 2px; border-bottom: 1px solid var(--border); }
+.recon-list { display: flex; flex-direction: column; gap: 4px; }
+.rc-sub { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--surface-alt); font-size: 14px; }
+.rc-sub-name { flex: 1; }
+.rc-sub-val { font-variant-numeric: tabular-nums; direction: ltr; }
+.rc-sub-val.neg { color: var(--danger); }
+.rc-item { display: flex; gap: 6px; align-items: center; }
+.rc-item .rc-name { flex: 1; }
+.rc-item .rc-amount { width: 120px; direction: ltr; text-align: right; }
+.rc-item input { font: inherit; font-size: 14px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-alt); color: var(--ink); }
+.rc-item input:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
+.rc-del { border: 1px solid #f0d3cf; background: var(--danger-soft); color: var(--danger); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+.rc-add { align-self: flex-start; }
+.recon-total { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; border-radius: 10px; background: var(--bg); font-size: 14px; margin-top: 6px; }
+.recon-total b { font-size: 17px; direction: ltr; }
+.recon-total.ok { background: var(--green-soft); color: var(--green-dark); }
+.recon-total.bad { background: var(--danger-soft); color: var(--danger); }
+.recon-sum { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.recon-line { display: flex; justify-content: space-between; padding: 6px 10px; border-radius: 8px; background: var(--surface-alt); font-size: 14px; }
+.recon-line b { direction: ltr; }
+.recon-line.strong { background: var(--bg); font-weight: 700; }

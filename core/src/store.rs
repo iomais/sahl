@@ -516,12 +516,56 @@ impl Store {
         if f > t {
             return Err("تاريخ البداية بعد تاريخ النهاية".into());
         }
-        let (rows, summary) = crate::stock::view(&self.db, f, t);
+        let (rows, summary) = crate::stock::stock_view(&self.db, f, t);
         Ok(StockViewDto {
             rows,
             summary,
             from: f.format("%Y-%m-%d").to_string(),
             to: t.format("%Y-%m-%d").to_string(),
         })
+    }
+}
+
+// ====================== المركز المالي (المطابقة) ======================
+
+impl Store {
+    pub fn recon_view(&self) -> crate::recon::ReconView {
+        crate::recon::recon_view(&self.db)
+    }
+
+    pub fn recon_toggle(&mut self, index: usize) -> Result<crate::recon::ReconView, String> {
+        crate::recon::toggle(&mut self.db, index)?;
+        self.persist()?;
+        Ok(crate::recon::recon_view(&self.db))
+    }
+
+    pub fn recon_set_name(&mut self, grp: u8, index: usize, name: &str) -> Result<crate::recon::ReconView, String> {
+        crate::recon::set_name(&mut self.db, grp, index, name)?;
+        self.persist()?;
+        Ok(crate::recon::recon_view(&self.db))
+    }
+
+    pub fn recon_set_amount(&mut self, grp: u8, index: usize, amount: &str) -> Result<crate::recon::ReconView, String> {
+        crate::recon::set_amount(&mut self.db, grp, index, amount)?;
+        self.persist()?;
+        Ok(crate::recon::recon_view(&self.db))
+    }
+
+    pub fn recon_set_field(&mut self, which: u8, value: &str) -> Result<crate::recon::ReconView, String> {
+        crate::recon::set_field(&mut self.db, which, value)?;
+        self.persist()?;
+        Ok(crate::recon::recon_view(&self.db))
+    }
+
+    pub fn recon_add(&mut self, grp: u8) -> Result<crate::recon::ReconView, String> {
+        crate::recon::add_item(&mut self.db, grp)?;
+        self.persist()?;
+        Ok(crate::recon::recon_view(&self.db))
+    }
+
+    pub fn recon_remove(&mut self, grp: u8, index: usize) -> Result<crate::recon::ReconView, String> {
+        crate::recon::remove_item(&mut self.db, grp, index);
+        self.persist()?;
+        Ok(crate::recon::recon_view(&self.db))
     }
 }

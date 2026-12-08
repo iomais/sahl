@@ -4,6 +4,7 @@ pub mod invoice;
 pub mod lists;
 pub mod model;
 pub mod paths;
+pub mod recon;
 pub mod settings;
 pub mod store;
 pub mod stock;
@@ -16,6 +17,7 @@ pub mod prelude {
     pub use crate::lists::*;
     pub use crate::model::*;
     pub use crate::paths::*;
+    pub use crate::recon::*;
     pub use crate::settings::*;
     pub use crate::stock::*;
     pub use crate::text::*;
